@@ -226,6 +226,7 @@ ARGS=(
 [ ${#EXTRA_PLAIN_NAMES[@]} -gt 0 ] && ARGS+=(--extra-env-names "${EXTRA_PLAIN_NAMES[*]}")
 [ ${#EXTRA_SECRET_NAMES[@]} -gt 0 ] && ARGS+=(--extra-secret-env-names "${EXTRA_SECRET_NAMES[*]}")
 [ "$DATABASE_KIND" != postgres ] && ARGS+=(--database "$DATABASE_KIND")
+ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
 [ -n "${SERVER_EXTRAS:-}" ] && ARGS+=(--extras "$SERVER_EXTRAS")
 [ -n "${IMAGE_TEMPLATE:-}" ] && ARGS+=(--template "$IMAGE_TEMPLATE")
 [ -n "${IMAGE_APT:-}" ] && ARGS+=(--apt "$IMAGE_APT")

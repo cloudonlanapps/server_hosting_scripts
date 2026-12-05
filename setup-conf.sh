@@ -112,7 +112,10 @@ DEFAULT_ENVS="dev"
 #   [server_env]        env passthrough for every environment
 #   [server_env.<name>] env passthrough for one environment only
 #   [server]            how the server runs: database = postgres|sqlite,
-#                       extras = uv extras to install
+#                       extras = uv extras to install, app / migrate /
+#                       bootstrap / setup = what the server container runs
+#   [process.<name>]    another process on the same image: command,
+#                       replicas, and its own settings
 #   [image]             the template: template = <Dockerfile beside this
 #                       file>, apt = packages added on top
 #
@@ -122,6 +125,7 @@ DEFAULT_ENVS="dev"
 # out.
 declare -A PC          # "section.key" -> value
 declare -A PC_KEYS     # "section"     -> space-separated keys, in file order
+PC_SECTIONS=()         # every section, in file order, keys or not
 
 parse_product_conf() {
     local file="$1" section="" line key value _t
@@ -135,6 +139,7 @@ parse_product_conf() {
             ''|'#'*|';'*) continue ;;
             '['*']')
                 section="${_t#[}"; section="${section%]}"
+                case " ${PC_SECTIONS[*]} " in *" $section "*) ;; *) PC_SECTIONS+=("$section") ;; esac
                 continue ;;
         esac
         line="$_t"
@@ -198,6 +203,11 @@ parse_product_conf "$DEFAULTS_FILE"
 known_section() {
     case "$1" in
         product|tooling|nginx|email_service|server_env|server|image) return 0 ;;
+        process.*)
+            # A process name is a compose service name and part of a shell
+            # variable name in the conf: lowercase, digits and '-'.
+            case "${1#process.}" in ''|server|db|*[!a-z0-9-]*) return 1 ;; esac
+            return 0 ;;
         env.*|email_service.*|server_env.*)
             local e
             for e in "${KNOWN_ENVS[@]}"; do [ "${1#*.}" = "$e" ] && return 0; done
@@ -205,11 +215,12 @@ known_section() {
     esac
     return 1
 }
-for _s in "${!PC_KEYS[@]}"; do
+for _s in "${PC_SECTIONS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
         echo "       Known: [product] [tooling] [nginx] [server] [image] [env.<env>] [email_service] [email_service.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
+        echo "              [process.<name>], <name> in lowercase, digits and '-', not server or db" >&2
         exit 1; }
 done
 
@@ -227,7 +238,7 @@ done
 
 # [server] says how the server runs. Its keys are the ones native_deploy reads
 # from a conf of the same name, so a service is described the same way to both.
-SERVER_KEYS=" database extras "
+SERVER_KEYS=" database extras app migrate bootstrap setup "
 for k in ${PC_KEYS[server]:-}; do
     case "$SERVER_KEYS" in
         *" $k "*) ;;
@@ -240,6 +251,45 @@ case "$DATABASE_KIND" in
     *) echo "ERROR: $DEFAULTS_FILE: [server] database must be postgres or sqlite, not '$DATABASE_KIND'" >&2; exit 1 ;;
 esac
 
+# What the server container runs, in native_deploy's words. Unset, the
+# entrypoint's defaults hold: alembic, <package>_bootstrap, <package>_server.main:app.
+SERVER_APP="$(pc server app '')"
+SERVER_MIGRATE="$(pc server migrate '')"
+SERVER_BOOTSTRAP="$(pc server bootstrap '')"
+SERVER_SETUP="$(pc server setup '')"
+
+# conf_safe <where> <value> — a value written into the conf between double
+# quotes, which a quote, a $ or a backquote would break out of.
+conf_safe() {
+    case "$2" in *'"'*|*'$'*|*'`'*|*'\'*)
+        echo "ERROR: $DEFAULTS_FILE: $1 may not contain \", \$, \` or \\: $2" >&2; exit 1 ;;
+    esac
+}
+for _k in app migrate bootstrap setup; do conf_safe "[server] $_k" "$(pc server "$_k" '')"; done
+
+# Placeholders in a process's settings, as native_deploy has them, filled with
+# what they are inside the container: <data> the data directory, <server_url>
+# the server as the other processes reach it.
+container_value() {
+    local v="$1"
+    v="${v//<data>/\/data}"; v="${v//<server_url>/http:\/\/server:8000}"
+    printf '%s' "$v"
+}
+# [process.<name>]: command (required), replicas (default 1); every other key
+# is a setting for that process alone, upper-cased like the server's.
+PROCESS_NAMES=()
+for _s in "${PC_SECTIONS[@]}"; do
+    case "$_s" in process.*) ;; *) continue ;; esac
+    _n="${_s#process.}"
+    [ -n "${PC[$_s.command]:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] must set command" >&2; exit 1; }
+    _r="${PC[$_s.replicas]:-1}"
+    case "$_r" in ''|*[!0-9]*|0) echo "ERROR: $DEFAULTS_FILE: [$_s] replicas must be a whole number from 1, got '$_r'" >&2; exit 1 ;; esac
+    for _k in ${PC_KEYS[$_s]:-}; do
+        conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
+        case "${PC[$_s.$_k]}" in @*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: a process takes no secrets of its own; it has the server's" >&2; exit 1 ;; esac
+    done
+    PROCESS_NAMES+=("$_n")
+done
 # uv extras, comma-separated as native_deploy takes them.
 SERVER_EXTRAS="$(pc server extras '')"; SERVER_EXTRAS="${SERVER_EXTRAS// /}"
 case "$SERVER_EXTRAS" in *[!a-z0-9,_-]*) echo "ERROR: $DEFAULTS_FILE: [server] extras must be comma-separated names, got '$SERVER_EXTRAS'" >&2; exit 1 ;; esac
@@ -472,6 +522,27 @@ render_conf() {
     [ -n "$SERVER_EXTRAS" ] && echo "SERVER_EXTRAS=\"$SERVER_EXTRAS\""
     [ -n "$IMAGE_TEMPLATE" ] && echo "IMAGE_TEMPLATE=\"$IMAGE_TEMPLATE\""
     [ -n "$IMAGE_APT" ] && echo "IMAGE_APT=\"$IMAGE_APT\""
+    [ -n "$SERVER_APP" ] && echo "SERVER_APP=\"$(container_value "$SERVER_APP")\""
+    [ -n "$SERVER_MIGRATE" ] && echo "SERVER_MIGRATE=\"$(container_value "$SERVER_MIGRATE")\""
+    [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""
+    [ -n "$SERVER_SETUP" ] && echo "SERVER_SETUP=\"$(container_value "$SERVER_SETUP")\""
+    if [ ${#PROCESS_NAMES[@]} -gt 0 ]; then
+        echo
+        echo "# Processes beside the server, on the same image, with the server's"
+        echo "# settings and secrets plus their own."
+        echo "PROCESSES=(${PROCESS_NAMES[*]})"
+        for _n in "${PROCESS_NAMES[@]}"; do
+            _v="PROCESS_${_n//-/_}"
+            echo "${_v}_COMMAND=\"$(container_value "${PC[process.$_n.command]}")\""
+            echo "${_v}_REPLICAS=\"${PC[process.$_n.replicas]:-1}\""
+            echo "${_v}_ENV=("
+            for _k in ${PC_KEYS[process.$_n]}; do
+                case "$_k" in command|replicas) continue ;; esac
+                echo "    \"$(env_name "$_k")=$(container_value "${PC[process.$_n.$_k]}")\""
+            done
+            echo ")"
+        done
+    fi
     # nginx caps the whole request, which is the file plus its multipart
     # envelope, so it sits a little above the file limit the server enforces.
     # Equal numbers would 413 an upload of exactly the permitted size.

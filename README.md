@@ -229,6 +229,29 @@ section of the same name, so one service is described the same way to both.
   postgres only, and refuse a sqlite deployment.
 - `extras = a, b` — uv extras installed in the image (`uv sync --extra a
   --extra b`).
+- `app`, `migrate`, `bootstrap`, `setup` — what the server container runs:
+  `uvicorn <app>` (default `<package>_server.main:app`), the migration command
+  (default `alembic upgrade head`), the bootstrap command, given the bootstrap
+  password (default `<package>_bootstrap`; `none` skips it), and a shell command
+  run before them all (default none).
+
+**`[process.<name>]`** — another process beside the server, on the same image,
+with the server's settings, secrets and mounts. `command` (required) and
+`replicas` (default 1); every other key is a setting for that process alone,
+upper-cased. It starts once the server is healthy, so after the migrations, and
+has no port of its own. A process takes no secrets of its own.
+
+```ini
+[process.worker-ocr]
+command      = compute-worker
+replicas     = 2
+worker_tasks = ocr_tesseract,script_detect
+compute_url  = <server_url>
+```
+
+Placeholders, in `[server]` commands and process settings: `<data>` is the
+server's data directory (`/data`), `<server_url>` the server as the processes
+reach it (`http://server:8000`).
 
 **`[image]`** — the template the deploy image is built `FROM`.
 

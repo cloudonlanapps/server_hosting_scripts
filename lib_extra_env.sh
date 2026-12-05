@@ -57,9 +57,11 @@ resolve_extra_env() {
     done
 }
 
-# write_extra_env_override <override-path> <plain-names> <secret-names>
+# write_extra_env_override <override-path> <plain-names> <secret-names> [services]
 #   Writes a docker-compose override for the generic passthrough. Both name
-#   lists are space-separated and may be empty.
+#   lists are space-separated and may be empty. services (space-separated,
+#   default "server") are the services that get them: the server and each
+#   process beside it.
 #
 #   Plain names become `environment:` entries in list form, so compose forwards
 #   each value from the process env at `up` time — values are never written to
@@ -74,7 +76,7 @@ resolve_extra_env() {
 #
 #   With both lists empty, removes any stale override file.
 write_extra_env_override() {
-    local path="$1" plain="${2:-}" secret="${3:-}"
+    local path="$1" plain="${2:-}" secret="${3:-}" services="${4:-server}" svc
     if [ -z "$plain$secret" ]; then
         rm -f "$path"
         return 0
@@ -82,7 +84,8 @@ write_extra_env_override() {
     local n
     {
         echo "services:"
-        echo "  server:"
+        for svc in $services; do
+        echo "  $svc:"
         if [ -n "$plain" ]; then
             echo "    environment:"
             for n in $plain; do
@@ -95,6 +98,7 @@ write_extra_env_override() {
                 echo "      - $(echo "$n" | tr '"'"'[:upper:]'"'"' '"'"'[:lower:]'"'"')"
             done
         fi
+        done
         if [ -n "$secret" ]; then
             echo "secrets:"
             for n in $secret; do
