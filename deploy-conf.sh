@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# Usage: ./deploy-conf.sh <conf-file> <env>
+# Usage: ./deploy-conf.sh <conf-file> <env> [--render-only]
 #
 # Wrapper around deploy.sh that reads secrets from the 'pass' password manager
 # and per-environment settings from a host-specific conf file.
@@ -30,8 +30,13 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-if [ $# -ne 2 ]; then
-    echo "Usage: $0 <conf-file> <env>"
+# --render-only is passed through to deploy.sh: print the compose config, change
+# nothing. The secrets are still read, so a render also checks the store.
+RENDER_ONLY_ARG=()
+if [ $# -eq 3 ] && [ "$3" = "--render-only" ]; then
+    RENDER_ONLY_ARG=(--render-only)
+elif [ $# -ne 2 ]; then
+    echo "Usage: $0 <conf-file> <env> [--render-only]"
     exit 1
 fi
 
@@ -218,5 +223,6 @@ ARGS=(
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--db-container-name "${STACK_PREFIX}_${PROJECT}_postgres_${ENV}")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--server-container-name "${STACK_PREFIX}_${PROJECT}_server_${ENV}")
 [ -n "${PACKAGE:-}" ] && ARGS+=(--package-name "$PACKAGE")
+[ ${#RENDER_ONLY_ARG[@]} -gt 0 ] && ARGS+=("${RENDER_ONLY_ARG[@]}")
 
 exec "$SCRIPT_DIR/deploy.sh" "${ARGS[@]}"

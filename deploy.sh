@@ -69,6 +69,7 @@ show_usage() {
     echo "  --server-container-name NAME  Name the server container explicitly"
     echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)"
     echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode)"
+    echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
     echo "  Server entry point:  myproduct_server.main:app"
@@ -126,6 +127,7 @@ CUSTOM_PORT=""
 ALLOWED_WEBSITES=""
 EXTRA_ENV_NAMES=""
 EXTRA_SECRET_ENV_NAMES=""
+RENDER_ONLY=false
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -192,6 +194,12 @@ while [ $# -gt 0 ]; do
             ;;
         --reset)
             RESET_DB=true
+            ;;
+        # Resolve everything and print the compose config this deploy would
+        # bring up, then stop: nothing is built, started or stopped. The
+        # render check (tests/render_check.sh) compares it across changes.
+        --render-only)
+            RENDER_ONLY=true
             ;;
         --secret-key)
             shift
@@ -266,12 +274,12 @@ done
 # The values are read; nothing this script starts needs a second copy.
 unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_GITHUB_TOKEN
 
-# Check prerequisites
+# Check prerequisites. A render needs only the compose CLI, not the daemon.
 if ! command -v docker &> /dev/null; then
     echo "ERROR: Docker is not installed. Install Docker first."
     exit 1
 fi
-if ! docker info &> /dev/null; then
+if [ "$RENDER_ONLY" = false ] && ! docker info &> /dev/null; then
     echo "ERROR: Cannot connect to Docker. Is the Docker daemon running?"
     echo "  If your user is not in the 'docker' group, run:"
     echo "    sudo usermod -aG docker \$USER && newgrp docker"
@@ -479,6 +487,14 @@ if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
     [ -n "$EXTRA_ENV_NAMES" ] && echo "==> Extra env passed to container: $EXTRA_ENV_NAMES"
     [ -n "$EXTRA_SECRET_ENV_NAMES" ] && echo "==> Extra secrets mounted in container: $EXTRA_SECRET_ENV_NAMES"
     COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
+fi
+
+if [ "$RENDER_ONLY" = true ]; then
+    BASE_IMAGE="$(./refresh-base.sh --print-tag)"
+    export BASE_IMAGE
+    echo "==> Render only: the compose config this deploy would bring up"
+    docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" config
+    exit 0
 fi
 
 # The template (Dockerfile.base) is built once per host and kept. A deploy

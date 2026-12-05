@@ -39,6 +39,13 @@ A branch is kept on the remote after its PR merges.
 - The PR body links the issue (`Fixes #N`) and says how the change was
   checked, and on which deployment.
 - `git add` named files, never `-A`.
+- Run `tests/render_check.sh` before opening a PR. It renders each fixture
+  product config to a host conf and a compose config, offline, and compares
+  them with the goldens in `tests/golden/`. A difference you meant is committed
+  with its regenerated goldens (`--update`); one you did not is a regression in
+  a deployment that asked for nothing new. Check a real product's config the
+  same way without copying it here: `tests/render_check.sh --golden DIR CONF`,
+  goldens taken before the change.
 
 ## Merging
 
