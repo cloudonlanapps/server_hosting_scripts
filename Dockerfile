@@ -105,12 +105,17 @@ RUN --mount=type=secret,id=gh_token \
 # holds every package uv.lock names.
 ENV UV_LINK_MODE=copy
 ARG UV_OFFLINE=
+# The product's uv extras ([server] extras), comma-separated.
+ARG UV_EXTRAS=
 RUN --mount=type=cache,id=server_hosting_uv,target=/root/.cache/uv \
+    EXTRA_ARGS=""; \
+    for e in $(echo "$UV_EXTRAS" | tr ',' ' '); do EXTRA_ARGS="$EXTRA_ARGS --extra $e"; done; \
+    [ -z "$EXTRA_ARGS" ] || echo "==> uv extras:$EXTRA_ARGS"; \
     if [ -n "$UV_OFFLINE" ]; then \
         echo "==> uv sync offline, from this host's cache"; \
-        uv sync --frozen --no-dev --offline; \
+        uv sync --frozen --no-dev $EXTRA_ARGS --offline; \
     else \
-        env -u UV_OFFLINE uv sync --frozen --no-dev; \
+        env -u UV_OFFLINE uv sync --frozen --no-dev $EXTRA_ARGS; \
     fi
 
 # The venv is complete once built, and the cache above is not in the image:

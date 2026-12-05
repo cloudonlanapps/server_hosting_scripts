@@ -111,7 +111,10 @@ DEFAULT_ENVS="dev"
 #   [env.<name>]        branch / port / websites for one environment
 #   [server_env]        env passthrough for every environment
 #   [server_env.<name>] env passthrough for one environment only
-#   [server]            how the server runs: database = postgres|sqlite
+#   [server]            how the server runs: database = postgres|sqlite,
+#                       extras = uv extras to install
+#   [image]             the template: template = <Dockerfile beside this
+#                       file>, apt = packages added on top
 #
 # A leading @ means "read from pass" — which the deploy tooling already treats
 # as the signal to mount the value as a secret file rather than an environment
@@ -194,7 +197,7 @@ parse_product_conf "$DEFAULTS_FILE"
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|email_service|server_env|server) return 0 ;;
+        product|tooling|nginx|email_service|server_env|server|image) return 0 ;;
         env.*|email_service.*|server_env.*)
             local e
             for e in "${KNOWN_ENVS[@]}"; do [ "${1#*.}" = "$e" ] && return 0; done
@@ -205,7 +208,7 @@ known_section() {
 for _s in "${!PC_KEYS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [server] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "       Known: [product] [tooling] [nginx] [server] [image] [env.<env>] [email_service] [email_service.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
         exit 1; }
 done
@@ -224,7 +227,7 @@ done
 
 # [server] says how the server runs. Its keys are the ones native_deploy reads
 # from a conf of the same name, so a service is described the same way to both.
-SERVER_KEYS=" database "
+SERVER_KEYS=" database extras "
 for k in ${PC_KEYS[server]:-}; do
     case "$SERVER_KEYS" in
         *" $k "*) ;;
@@ -236,6 +239,27 @@ case "$DATABASE_KIND" in
     postgres|sqlite) ;;
     *) echo "ERROR: $DEFAULTS_FILE: [server] database must be postgres or sqlite, not '$DATABASE_KIND'" >&2; exit 1 ;;
 esac
+
+# uv extras, comma-separated as native_deploy takes them.
+SERVER_EXTRAS="$(pc server extras '')"; SERVER_EXTRAS="${SERVER_EXTRAS// /}"
+case "$SERVER_EXTRAS" in *[!a-z0-9,_-]*) echo "ERROR: $DEFAULTS_FILE: [server] extras must be comma-separated names, got '$SERVER_EXTRAS'" >&2; exit 1 ;; esac
+
+# [image]: the template the deploy image is built FROM. A product template is a
+# Dockerfile kept beside the product config; its path is written absolute.
+IMAGE_KEYS=" template apt "
+for k in ${PC_KEYS[image]:-}; do
+    case "$IMAGE_KEYS" in
+        *" $k "*) ;;
+        *) echo "ERROR: $DEFAULTS_FILE: [image] $k is not a known setting (${IMAGE_KEYS# })" >&2; exit 1 ;;
+    esac
+done
+IMAGE_TEMPLATE="$(pc image template '')"
+if [ -n "$IMAGE_TEMPLATE" ]; then
+    case "$IMAGE_TEMPLATE" in /*) ;; *) IMAGE_TEMPLATE="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/$IMAGE_TEMPLATE" ;; esac
+    [ -f "$IMAGE_TEMPLATE" ] || { echo "ERROR: $DEFAULTS_FILE: [image] template: no such file: $IMAGE_TEMPLATE" >&2; exit 1; }
+fi
+IMAGE_APT="$(pc image apt '')"
+case "$IMAGE_APT" in *[!a-z0-9.+:\ -]*) echo "ERROR: $DEFAULTS_FILE: [image] apt must be package names, got '$IMAGE_APT'" >&2; exit 1 ;; esac
 
 PRODUCT_PROJECT="$(pc product project)"
 PRODUCT_GIT_URL="$(pc product git_url)"
@@ -447,6 +471,9 @@ render_conf() {
     [ -n "${PRODUCT_STACK_PREFIX:-}" ] && echo "STACK_PREFIX=\"$PRODUCT_STACK_PREFIX\""
     # Only when it is not the default, so a postgres product's conf is unchanged.
     [ "$DATABASE_KIND" != postgres ] && echo "DATABASE_KIND=\"$DATABASE_KIND\""
+    [ -n "$SERVER_EXTRAS" ] && echo "SERVER_EXTRAS=\"$SERVER_EXTRAS\""
+    [ -n "$IMAGE_TEMPLATE" ] && echo "IMAGE_TEMPLATE=\"$IMAGE_TEMPLATE\""
+    [ -n "$IMAGE_APT" ] && echo "IMAGE_APT=\"$IMAGE_APT\""
     # nginx caps the whole request, which is the file plus its multipart
     # envelope, so it sits a little above the file limit the server enforces.
     # Equal numbers would 413 an upload of exactly the permitted size.

@@ -76,6 +76,9 @@ show_usage() {
     echo "                      or sqlite (a file in the server's data directory; no"
     echo "                      postgres password, and the signing key and bootstrap"
     echo "                      password only if the server uses them)"
+    echo "  --extras A,B        uv extras installed in the image"
+    echo "  --template FILE     the product's own template instead of Dockerfile.base"
+    echo "  --apt \"PKG ...\"     packages added on top of the template"
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
     echo "  Server entry point:  myproduct_server.main:app"
@@ -135,6 +138,8 @@ EXTRA_ENV_NAMES=""
 EXTRA_SECRET_ENV_NAMES=""
 RENDER_ONLY=false
 DATABASE_KIND=postgres
+UV_EXTRAS=""
+REFRESH_ARGS=()
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -214,6 +219,18 @@ while [ $# -gt 0 ]; do
             ;;
         --database=*)
             DATABASE_KIND="${1#*=}"
+            ;;
+        --extras)
+            shift
+            UV_EXTRAS="$1"
+            ;;
+        --template)
+            shift
+            REFRESH_ARGS+=(--template "$1")
+            ;;
+        --apt)
+            shift
+            REFRESH_ARGS+=(--apt "$1")
             ;;
         --secret-key)
             shift
@@ -516,7 +533,7 @@ export REPO_BRANCH
 # core file (lib_compose.sh).
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
-export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD
+export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS
 CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
@@ -529,7 +546,7 @@ if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
 fi
 
 if [ "$RENDER_ONLY" = true ]; then
-    BASE_IMAGE="$(./refresh-base.sh --print-tag)"
+    BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
     export BASE_IMAGE
     echo "==> Render only: the compose config this deploy would bring up"
     docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" config
@@ -543,21 +560,21 @@ fi
 # reused. This runs before the stack is stopped, so a slow or failed template
 # build leaves the running server alone. DEBIAN_MIRROR and
 # DEBIAN_SECURITY_MIRROR, if set, pick the mirrors for a build.
-BASE_IMAGE="$(./refresh-base.sh --print-tag)"
+BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
 BASE_STATUS=0
-BASE_BUILT="$(./refresh-base.sh --check)" || BASE_STATUS=$?
+BASE_BUILT="$(./refresh-base.sh --check "${REFRESH_ARGS[@]}")" || BASE_STATUS=$?
 case "$BASE_STATUS" in
     0)
         echo "==> Template $BASE_IMAGE, built $BASE_BUILT"
         if { true >/dev/tty; } 2>/dev/null; then
             printf 'Rebuild the template now, taking security updates? [y/N]: ' > /dev/tty
             read -r _go < /dev/tty || true
-            case "${_go:-N}" in [yY]*) ./refresh-base.sh ;; *) echo "    Reusing it." ;; esac
+            case "${_go:-N}" in [yY]*) ./refresh-base.sh "${REFRESH_ARGS[@]}" ;; *) echo "    Reusing it." ;; esac
         fi
         ;;
     1)
         echo "==> No template $BASE_IMAGE on this host yet; building it."
-        ./refresh-base.sh
+        ./refresh-base.sh "${REFRESH_ARGS[@]}"
         ;;
     *)
         echo "ERROR: could not check for the template $BASE_IMAGE" >&2
