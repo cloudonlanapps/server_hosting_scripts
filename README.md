@@ -248,18 +248,41 @@ section of the same name, so one service is described the same way to both.
   password (default `<package>_bootstrap`; `none` skips it), and a shell command
   run before them all (default none).
 
-**`[process.<name>]`** — another process beside the server, on the same image,
-with the server's settings, secrets and mounts. `command` (required) and
-`replicas` (default 1); every other key is a setting for that process alone,
-upper-cased. It starts once the server is healthy, so after the migrations, and
-has no port of its own. A process takes no secrets of its own.
+**`[service.<name>]`** — a service beside the server: a published image (a
+message broker), or the server's own image (a worker).
 
-`gpu = true` gives a process the host's GPU (an NVIDIA device reservation). A
-host runs one GPU process: such a process has one replica, a product has one
-such process, and a deploy stops while another deployment's GPU process runs.
+- `image = eclipse-mosquitto:2` — a published image, pulled and run as it is,
+  with its own settings and nothing of the server's. Without it, the service
+  runs on the server's image with the server's settings, secrets and mounts,
+  and `command` is required.
+- `command` — what it runs.
+- `start = before | after` (default `after`). `before`: the server waits for
+  it, healthy if it has a health check, running if not; a broker the server
+  connects to at startup. `after`: it waits for the server to be healthy, so
+  for the migrations; a worker.
+- `health = <shell command>` — succeeds once the service is ready.
+- `mounts = ./broker:/mosquitto/config:ro` — on a published image, what it is
+  given from the host, in `[mounts]`' form, space-separated. A service on the
+  server's image has the server's `[mounts]`.
+- `replicas` (default 1); `gpu = true` gives the service the host's GPU (an
+  NVIDIA device reservation). A host runs one GPU service: such a service has
+  one replica, a product has one, and a deploy stops while another
+  deployment's GPU service runs.
+
+Every other key is a setting for that service alone, upper-cased. A service
+takes no secrets of its own. Within the deployment the services reach each
+other by name: the server is `server`, a broker `[service.broker]` is
+`broker`.
 
 ```ini
-[process.worker-ocr]
+[service.broker]
+image   = eclipse-mosquitto:2
+command = mosquitto -c /mosquitto/config/mosquitto.conf
+mounts  = ./broker:/mosquitto/config:ro
+start   = before
+health  = mosquitto_sub -t health -E
+
+[service.worker-ocr]
 command      = compute-worker
 replicas     = 2
 worker_tasks = ocr_tesseract,script_detect
@@ -283,7 +306,8 @@ compute_url  = <server_url>
   services there, answering to no name, so every environment of a product
   may.
 
-**`[mounts]`** — host directories mounted into the server and every process:
+**`[mounts]`** — host directories mounted into the server and every service on
+its image:
 `<label> = <host path>:<container path>[:ro]`. The host path starts at `/`,
 `~`, or `./` for a directory beside the product config; a deploy stops if it
 is missing rather than let docker create it empty.
@@ -293,9 +317,9 @@ is missing rather than let docker create it empty.
 models  = /srv/models:/models:ro
 ```
 
-Placeholders, in `[server]` commands, `[server_env]` values and process
+Placeholders, in `[server]` commands, `[server_env]` values and service
 settings: `<data>` is the server's data directory (`/data`), `<shared>` the
-shared directory (`/shared`), `<server_url>` the server as the processes reach
+shared directory (`/shared`), `<server_url>` the server as the services reach
 it (`http://server:8000`).
 
 **`[image]`** — the template the deploy image is built `FROM`.
@@ -305,18 +329,6 @@ it (`http://server:8000`).
   stack. It must provide `git`, `curl`, `ca-certificates` and `uv`, and may set
   `UV_PYTHON` and the like in `ENV`; the build context is empty.
 - `apt = pkg pkg` — packages added on top of the template as a layer of its own.
-
-Or a published image, run as it is — a message broker, say:
-
-- `prebuilt = eclipse-mosquitto:2`, `version = 2.0.0` (stands in for the
-  server's `VERSION`), `port = 1883` (the image's port, published on the
-  environment's), and optionally `health = <shell command>` (without one, the
-  deploy waits for it to run).
-- No repository, branch, template, build, entrypoint or database:
-  `[product] git_url` and the environments' `branch`/`ref` are left out,
-  `[server]` takes only `network` and `shared`, and there are no processes. It
-  gets no server secrets and none of the server's mounts, only `[mounts]`; a
-  mount may name a directory beside the product config (`./broker:/config:ro`).
 
 Each recipe gets its own tag, `server_hosting_base:<hash of what it adds>`, so
 products that share one share the image; the default recipe's tag is still the

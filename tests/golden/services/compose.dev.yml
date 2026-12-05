@@ -1,5 +1,31 @@
 name: jobs-dev
 services:
+  broker:
+    command:
+      - mosquitto
+      - -c
+      - /mosquitto/config/mosquitto.conf
+    deploy:
+      replicas: 1
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mosquitto_sub -t health -E
+      timeout: 5s
+      interval: 10s
+      retries: 5
+      start_period: 10s
+    image: eclipse-mosquitto:2
+    networks:
+      default: null
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: @SCRIPTS@/tests/fixtures/services/broker
+        target: /mosquitto/config
+        read_only: true
+        bind:
+          create_host_path: true
   server:
     build:
       context: @SCRIPTS@
@@ -13,6 +39,10 @@ services:
       secrets:
         - source: gh_token
     container_name: jobs-dev-server
+    depends_on:
+      broker:
+        condition: service_healthy
+        required: true
     environment:
       APP_MODULE: jobs.main:app
       BOOTSTRAP_CMD: none
@@ -53,17 +83,17 @@ services:
         target: /run/secrets/api_key
     volumes:
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/uploads
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main/uploads
         target: /data/uploads
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/static
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main/static
         target: /data/static
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main
         target: /data
         bind:
           create_host_path: true
@@ -112,17 +142,17 @@ services:
         target: /run/secrets/api_key
     volumes:
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/uploads
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main/uploads
         target: /data/uploads
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/static
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main/static
         target: /data/static
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main
         target: /data
         bind:
           create_host_path: true
@@ -171,17 +201,17 @@ services:
         target: /run/secrets/api_key
     volumes:
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/uploads
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main/uploads
         target: /data/uploads
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/static
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main/static
         target: /data/static
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main
+        source: @WORK@/services/home/.local/share/server_dev_jobs_main
         target: /data
         bind:
           create_host_path: true

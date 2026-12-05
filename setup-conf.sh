@@ -115,13 +115,13 @@ DEFAULT_ENVS="dev"
 #                       database is (per environment in [env.<name>]),
 #                       extras = uv extras to install, app / migrate /
 #                       bootstrap / setup = what the server container runs
-#   [process.<name>]    another process on the same image: command,
-#                       replicas, and its own settings
+#   [service.<name>]    a service beside the server: the server's image or
+#                       a published one, started before the server (which
+#                       waits for it) or after it
 #   [mounts]            host directories mounted into the server and its
 #                       processes: <label> = <host path>:<container path>[:ro]
 #   [image]             the template: template = <Dockerfile beside this
-#                       file>, apt = packages added on top; or a published
-#                       image run as it is: prebuilt, version, port, health
+#                       file>, apt = packages added on top
 #
 # A leading @ means "read from pass" — which the deploy tooling already treats
 # as the signal to mount the value as a secret file rather than an environment
@@ -163,8 +163,6 @@ parse_product_conf() {
 
 # env_ref <env> — what that environment deploys. dev says `ref`, the rest `branch`.
 env_ref() {
-    # A prebuilt image is not built from a repository, so it tracks no ref.
-    [ -n "${IMAGE_PREBUILT:-}" ] && return 0
     if [ "$1" = dev ]; then pc "env.$1" ref; else pc "env.$1" branch; fi
 }
 
@@ -210,10 +208,10 @@ parse_product_conf "$DEFAULTS_FILE"
 known_section() {
     case "$1" in
         product|tooling|nginx|email_service|server_env|server|image|mounts) return 0 ;;
-        process.*)
-            # A process name is a compose service name and part of a shell
+        service.*)
+            # A service name is a compose service name and part of a shell
             # variable name in the conf: lowercase, digits and '-'.
-            case "${1#process.}" in ''|server|db|*[!a-z0-9-]*) return 1 ;; esac
+            case "${1#service.}" in ''|server|db|*[!a-z0-9-]*) return 1 ;; esac
             return 0 ;;
         env.*|email_service.*|server_env.*)
             local e
@@ -227,7 +225,7 @@ for _s in "${PC_SECTIONS[@]}"; do
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
         echo "       Known: [product] [tooling] [nginx] [server] [image] [mounts] [env.<env>] [email_service] [email_service.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
-        echo "              [process.<name>], <name> in lowercase, digits and '-', not server or db" >&2
+        echo "              [service.<name>], <name> in lowercase, digits and '-', not server or db" >&2
         exit 1; }
 done
 
@@ -253,32 +251,6 @@ for k in ${PC_KEYS[server]:-}; do
         *) echo "ERROR: $DEFAULTS_FILE: [server] $k is not a known setting (${SERVER_KEYS# })" >&2; exit 1 ;;
     esac
 done
-# [image] prebuilt: a published image run as it is (a message broker), not a
-# server built from a repository. Most of what follows does not apply to it.
-IMAGE_PREBUILT="$(pc image prebuilt '')"
-if [ -n "$IMAGE_PREBUILT" ]; then
-    DATABASE_KIND=none
-    for _k in database_url extras app migrate bootstrap setup; do
-        [ -z "${PC[server.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [server] $_k does not apply to [image] prebuilt" >&2; exit 1; }
-    done
-    for _k in template apt; do
-        [ -z "${PC[image.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [image] $_k does not apply to [image] prebuilt" >&2; exit 1; }
-    done
-    for _s in "${PC_SECTIONS[@]}"; do
-        case "$_s" in process.*) echo "ERROR: $DEFAULTS_FILE: [$_s]: [image] prebuilt runs one process, its own" >&2; exit 1 ;; esac
-    done
-    # Its version stands in for the server's VERSION, which there is no
-    # repository to read from.
-    IMAGE_VERSION="$(pc image version)"
-    IMAGE_PORT="$(pc image port)"
-    case "$IMAGE_PORT" in ''|*[!0-9]*) echo "ERROR: $DEFAULTS_FILE: [image] port must be the image's port, a number: '$IMAGE_PORT'" >&2; exit 1 ;; esac
-    IMAGE_HEALTH="$(pc image health '')"
-else
-    for _k in version port health; do
-        [ -z "${PC[image.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [image] $_k is for [image] prebuilt only" >&2; exit 1; }
-    done
-fi
-
 # What the server container runs, in native_deploy's words. Unset, the
 # entrypoint's defaults hold: alembic, <package>_bootstrap, <package>_server.main:app.
 SERVER_APP="$(pc server app '')"
@@ -304,11 +276,10 @@ conf_safe() {
     esac
 }
 for _k in app migrate bootstrap setup; do conf_safe "[server] $_k" "$(pc server "$_k" '')"; done
-for _k in prebuilt health; do conf_safe "[image] $_k" "$(pc image "$_k" '')"; done
 
-# Placeholders in a process's settings, as native_deploy has them, filled with
+# Placeholders in a service's settings, as native_deploy has them, filled with
 # what they are inside the container: <data> the data directory, <server_url>
-# the server as the other processes reach it.
+# the server as the services beside it reach it.
 container_value() {
     local v="$1"
     v="${v//<data>/\/data}"; v="${v//<server_url>/http:\/\/server:8000}"; v="${v//<shared>/\/shared}"
@@ -338,37 +309,35 @@ db_kind_of() {
         *) return 1 ;;
     esac
 }
-if [ -z "$IMAGE_PREBUILT" ]; then
-    DATABASE_KIND=""
-    for e in "${KNOWN_ENVS[@]}"; do
-        _u="$(db_url_of "$e")"
-        conf_safe "[env.$e] database_url" "$_u"
-        _k="$(db_kind_of "$_u")" || {
-            echo "ERROR: $DEFAULTS_FILE: database_url for $e must be sqlite:///<path>, a postgresql:// URL" >&2
-            echo "       or @<pass entry> holding one, got: $_u" >&2; exit 1; }
-        [ -z "$DATABASE_KIND" ] || [ "$DATABASE_KIND" = "$_k" ] || {
-            echo "ERROR: $DEFAULTS_FILE: database_url names a $DATABASE_KIND database for one environment and" >&2
-            echo "       a $_k one for $e; every environment's database is of one kind" >&2; exit 1; }
-        DATABASE_KIND="$_k"
-        case "$_k" in
-            sqlite)
-                # The file must be in a directory the server has mounted, or
-                # it would be lost with the container.
-                _p="$(container_value "$_u")"; _p="${_p#*:///}"
-                case "$_p" in
-                    /data/*) ;;
-                    /shared/*)
-                        [ "$SHARED_MODE" = rw ] || { echo "ERROR: $DEFAULTS_FILE: database_url for $e is in <shared>, which the server writes only with [server] shared = rw" >&2; exit 1; } ;;
-                    *) echo "ERROR: $DEFAULTS_FILE: database_url for $e: a sqlite file goes under <data>/ or <shared>/, got: $_u" >&2; exit 1 ;;
-                esac ;;
-            external)
-                # A password in the config would be in every checkout of it.
-                case "$_u" in
-                    *://*:*@*) echo "ERROR: $DEFAULTS_FILE: database_url for $e has a password in it; keep the URL in pass and write @<entry>" >&2; exit 1 ;;
-                esac ;;
-        esac
-    done
-fi
+DATABASE_KIND=""
+for e in "${KNOWN_ENVS[@]}"; do
+    _u="$(db_url_of "$e")"
+    conf_safe "[env.$e] database_url" "$_u"
+    _k="$(db_kind_of "$_u")" || {
+        echo "ERROR: $DEFAULTS_FILE: database_url for $e must be sqlite:///<path>, a postgresql:// URL" >&2
+        echo "       or @<pass entry> holding one, got: $_u" >&2; exit 1; }
+    [ -z "$DATABASE_KIND" ] || [ "$DATABASE_KIND" = "$_k" ] || {
+        echo "ERROR: $DEFAULTS_FILE: database_url names a $DATABASE_KIND database for one environment and" >&2
+        echo "       a $_k one for $e; every environment's database is of one kind" >&2; exit 1; }
+    DATABASE_KIND="$_k"
+    case "$_k" in
+        sqlite)
+            # The file must be in a directory the server has mounted, or
+            # it would be lost with the container.
+            _p="$(container_value "$_u")"; _p="${_p#*:///}"
+            case "$_p" in
+                /data/*) ;;
+                /shared/*)
+                    [ "$SHARED_MODE" = rw ] || { echo "ERROR: $DEFAULTS_FILE: database_url for $e is in <shared>, which the server writes only with [server] shared = rw" >&2; exit 1; } ;;
+                *) echo "ERROR: $DEFAULTS_FILE: database_url for $e: a sqlite file goes under <data>/ or <shared>/, got: $_u" >&2; exit 1 ;;
+            esac ;;
+        external)
+            # A password in the config would be in every checkout of it.
+            case "$_u" in
+                *://*:*@*) echo "ERROR: $DEFAULTS_FILE: database_url for $e has a password in it; keep the URL in pass and write @<entry>" >&2; exit 1 ;;
+            esac ;;
+    esac
+done
 
 # [server] network = shared: join the network every deployment on this host
 # shares, reachable there by the project's name from any environment.
@@ -382,46 +351,73 @@ case "$SERVER_NETWORK" in ''|own|shared|client) ;; *) echo "ERROR: $DEFAULTS_FIL
 # / or ~ (this host's home), or at ./ for a directory kept beside the product
 # config (a broker's configuration); the container path is absolute and not
 # one the tooling mounts itself.
-MOUNTS=()
-for _k in ${PC_KEYS[mounts]:-}; do
-    _m="${PC[mounts.$_k]}"
-    conf_safe "[mounts] $_k" "$_m"
+# mount_spec <where> <spec> — checks one, and sets MOUNT_SPEC to it with the
+# host path made absolute.
+mount_spec() {
+    local where="$1" _m="$2" _h _c _o _x
+    conf_safe "$where" "$_m"
     IFS=: read -r _h _c _o _x <<<"$_m"
     case "$_h" in
         "~"|"~/"*) _h="$HOME${_h#\~}" ;;
         /*) ;;
         ./*) _h="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/${_h#./}" ;;
-        *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the host path must start with /, ~ or ./: $_m" >&2; exit 1 ;;
+        *) echo "ERROR: $DEFAULTS_FILE: $where: the host path must start with /, ~ or ./: $_m" >&2; exit 1 ;;
     esac
-    case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the container path must be absolute: $_m" >&2; exit 1 ;; esac
-    case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the only option is ro: $_m" >&2; exit 1 ;; esac
-    [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
-    MOUNTS+=("$_h:$_c${_o:+:$_o}")
+    case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: $where: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the container path must be absolute: $_m" >&2; exit 1 ;; esac
+    case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the only option is ro: $_m" >&2; exit 1 ;; esac
+    [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: $where: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
+    MOUNT_SPEC="$_h:$_c${_o:+:$_o}"
+}
+MOUNTS=()
+for _k in ${PC_KEYS[mounts]:-}; do
+    mount_spec "[mounts] $_k" "${PC[mounts.$_k]}"
+    MOUNTS+=("$MOUNT_SPEC")
 done
-# [process.<name>]: command (required), replicas (default 1); every other key
-# is a setting for that process alone, upper-cased like the server's.
-PROCESS_NAMES=()
+# [service.<name>]: a service beside the server.
+#   image    a published image (eclipse-mosquitto:2); without one, the
+#            server's own image, with the server's settings, secrets and mounts
+#   command  what it runs (required on the server's image)
+#   start    before: the server waits for it (healthy, if it has a health
+#            check); after (default): it waits for the server to be healthy
+#   health   a shell command that succeeds once it is ready
+#   replicas how many (default 1); gpu = true gives it the host's GPU
+#   mounts   on a published image: what it is given from the host, in
+#            [mounts]' form, space-separated (its configuration, say)
+# Every other key is a setting for that service alone, upper-cased like the
+# server's. A service on a published image gets those and nothing else.
+SERVICE_NAMES=()
 for _s in "${PC_SECTIONS[@]}"; do
-    case "$_s" in process.*) ;; *) continue ;; esac
-    _n="${_s#process.}"
-    [ -n "${PC[$_s.command]:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] must set command" >&2; exit 1; }
+    case "$_s" in service.*) ;; *) continue ;; esac
+    _n="${_s#service.}"
+    _img="${PC[$_s.image]:-}"
+    [ -n "$_img" ] || [ -n "${PC[$_s.command]:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] runs on the server's image, so it must set command" >&2; exit 1; }
+    case "$_img" in *[!a-zA-Z0-9./:@_-]*) echo "ERROR: $DEFAULTS_FILE: [$_s] image must be an image reference, got '$_img'" >&2; exit 1 ;; esac
+    case "${PC[$_s.start]:-after}" in before|after) ;; *) echo "ERROR: $DEFAULTS_FILE: [$_s] start must be before or after, not '${PC[$_s.start]}'" >&2; exit 1 ;; esac
     _r="${PC[$_s.replicas]:-1}"
     case "$_r" in ''|*[!0-9]*|0) echo "ERROR: $DEFAULTS_FILE: [$_s] replicas must be a whole number from 1, got '$_r'" >&2; exit 1 ;; esac
-    # gpu = true: the process gets this host's GPU. One GPU process per host,
-    # so one replica of one process at most.
+    # gpu = true: the service gets this host's GPU. One GPU service per host,
+    # so one replica of one service at most.
     case "${PC[$_s.gpu]:-false}" in
         false) ;;
         true)
-            [ "$_r" = 1 ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] a gpu process runs once (replicas = 1)" >&2; exit 1; }
-            [ -z "${_gpu_proc:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] and [process.$_gpu_proc] both want the GPU; a host runs one GPU process" >&2; exit 1; }
-            _gpu_proc="${_s#process.}" ;;
+            [ "$_r" = 1 ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] a gpu service runs once (replicas = 1)" >&2; exit 1; }
+            [ -z "${_gpu_svc:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] and [service.$_gpu_svc] both want the GPU; a host runs one GPU service" >&2; exit 1; }
+            _gpu_svc="$_n" ;;
         *) echo "ERROR: $DEFAULTS_FILE: [$_s] gpu must be true or false, not '${PC[$_s.gpu]}'" >&2; exit 1 ;;
     esac
+    if [ -n "${PC[$_s.mounts]+x}" ]; then
+        [ -n "$_img" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] mounts: a service on the server's image has the server's [mounts]" >&2; exit 1; }
+        declare -a "SERVICE_MOUNTS_${_n//-/_}=()"
+        for _m in ${PC[$_s.mounts]}; do
+            mount_spec "[$_s] mounts" "$_m"
+            eval "SERVICE_MOUNTS_${_n//-/_}+=(\"\$MOUNT_SPEC\")"
+        done
+    fi
     for _k in ${PC_KEYS[$_s]:-}; do
         conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
-        case "${PC[$_s.$_k]}" in @*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: a process takes no secrets of its own; it has the server's" >&2; exit 1 ;; esac
+        case "${PC[$_s.$_k]}" in @*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: a service takes no secrets of its own; one on the server's image has the server's" >&2; exit 1 ;; esac
     done
-    PROCESS_NAMES+=("$_n")
+    SERVICE_NAMES+=("$_n")
 done
 # uv extras, comma-separated as native_deploy takes them.
 SERVER_EXTRAS="$(pc server extras '')"; SERVER_EXTRAS="${SERVER_EXTRAS// /}"
@@ -429,7 +425,7 @@ case "$SERVER_EXTRAS" in *[!a-z0-9,_-]*) echo "ERROR: $DEFAULTS_FILE: [server] e
 
 # [image]: the template the deploy image is built FROM. A product template is a
 # Dockerfile kept beside the product config; its path is written absolute.
-IMAGE_KEYS=" template apt prebuilt version port health "
+IMAGE_KEYS=" template apt "
 for k in ${PC_KEYS[image]:-}; do
     case "$IMAGE_KEYS" in
         *" $k "*) ;;
@@ -445,18 +441,13 @@ IMAGE_APT="$(pc image apt '')"
 case "$IMAGE_APT" in *[!a-z0-9.+:\ -]*) echo "ERROR: $DEFAULTS_FILE: [image] apt must be package names, got '$IMAGE_APT'" >&2; exit 1 ;; esac
 
 PRODUCT_PROJECT="$(pc product project)"
-if [ -n "$IMAGE_PREBUILT" ]; then
-    PRODUCT_GIT_URL="$(pc product git_url '')"
-else
-    PRODUCT_GIT_URL="$(pc product git_url)"
-fi
+PRODUCT_GIT_URL="$(pc product git_url)"
 PRODUCT_STACK_PREFIX="$(pc product company_id '')"
 
 # The image is built by cloning over http(s), with the token handed to git by
 # an askpass helper. An ssh URL would need a key inside the build.
 case "$PRODUCT_GIT_URL" in
     https://*|http://*) ;;
-    '') ;;   # only a prebuilt image may have none (above)
     *) echo "ERROR: $DEFAULTS_FILE: [product] git_url must be an https:// (or http://) URL, got: $PRODUCT_GIT_URL" >&2; exit 1 ;;
 esac
 
@@ -468,12 +459,8 @@ PRODUCT_CONF_NAME="host_${PRODUCT_PROJECT}_server.conf"
 # turns out to be half-configured.
 for e in "${KNOWN_ENVS[@]}"; do
     # prod and beta must track a branch so they can move forward; only dev may
-    # be pinned to a tag or a commit, so only dev takes a `ref`. A prebuilt
-    # image tracks neither.
-    if [ -n "$IMAGE_PREBUILT" ]; then
-        { [ -z "${PC[env.$e.ref]+x}" ] && [ -z "${PC[env.$e.branch]+x}" ]; } \
-            || { echo "ERROR: $DEFAULTS_FILE: [env.$e]: a prebuilt image takes no branch or ref" >&2; exit 1; }
-    elif [ "$e" = dev ]; then
+    # be pinned to a tag or a commit, so only dev takes a `ref`.
+    if [ "$e" = dev ]; then
         [ -n "${PC[env.$e.ref]+x}" ] || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] ref" >&2; exit 1; }
     else
         [ -n "${PC[env.$e.branch]+x}" ] || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] branch" >&2; exit 1; }
@@ -649,11 +636,6 @@ render_conf() {
     [ -n "$SERVER_EXTRAS" ] && echo "SERVER_EXTRAS=\"$SERVER_EXTRAS\""
     [ -n "$IMAGE_TEMPLATE" ] && echo "IMAGE_TEMPLATE=\"$IMAGE_TEMPLATE\""
     [ -n "$IMAGE_APT" ] && echo "IMAGE_APT=\"$IMAGE_APT\""
-    if [ -n "$IMAGE_PREBUILT" ]; then
-        echo "IMAGE_PREBUILT=\"$IMAGE_PREBUILT\""
-        echo "IMAGE_PORT=\"$IMAGE_PORT\""
-        [ -n "$IMAGE_HEALTH" ] && echo "IMAGE_HEALTH=\"$IMAGE_HEALTH\""
-    fi
     [ -n "$SERVER_APP" ] && echo "SERVER_APP=\"$(container_value "$SERVER_APP")\""
     [ -n "$SERVER_MIGRATE" ] && echo "SERVER_MIGRATE=\"$(container_value "$SERVER_MIGRATE")\""
     [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""
@@ -665,20 +647,29 @@ render_conf() {
         for _m in "${MOUNTS[@]}"; do echo "    \"$_m\""; done
         echo ")"
     fi
-    if [ ${#PROCESS_NAMES[@]} -gt 0 ]; then
+    if [ ${#SERVICE_NAMES[@]} -gt 0 ]; then
         echo
-        echo "# Processes beside the server, on the same image, with the server's"
-        echo "# settings and secrets plus their own."
-        echo "PROCESSES=(${PROCESS_NAMES[*]})"
-        for _n in "${PROCESS_NAMES[@]}"; do
-            _v="PROCESS_${_n//-/_}"
-            echo "${_v}_COMMAND=\"$(container_value "${PC[process.$_n.command]}")\""
-            echo "${_v}_REPLICAS=\"${PC[process.$_n.replicas]:-1}\""
-            [ "${PC[process.$_n.gpu]:-false}" = true ] && echo "${_v}_GPU=\"true\""
+        echo "# Services beside the server: a published image, or the server's own"
+        echo "# with the server's settings and secrets; each with its own settings."
+        echo "SERVICES=(${SERVICE_NAMES[*]})"
+        for _n in "${SERVICE_NAMES[@]}"; do
+            _v="SERVICE_${_n//-/_}"
+            [ -n "${PC[service.$_n.image]:-}" ] && echo "${_v}_IMAGE=\"${PC[service.$_n.image]}\""
+            [ -n "${PC[service.$_n.command]:-}" ] && echo "${_v}_COMMAND=\"$(container_value "${PC[service.$_n.command]}")\""
+            echo "${_v}_START=\"${PC[service.$_n.start]:-after}\""
+            [ -n "${PC[service.$_n.health]:-}" ] && echo "${_v}_HEALTH=\"${PC[service.$_n.health]}\""
+            echo "${_v}_REPLICAS=\"${PC[service.$_n.replicas]:-1}\""
+            [ "${PC[service.$_n.gpu]:-false}" = true ] && echo "${_v}_GPU=\"true\""
+            if [ -n "${PC[service.$_n.mounts]+x}" ]; then
+                _mv="SERVICE_MOUNTS_${_n//-/_}[@]"
+                echo "${_v}_MOUNTS=("
+                for _m in "${!_mv}"; do echo "    \"$_m\""; done
+                echo ")"
+            fi
             echo "${_v}_ENV=("
-            for _k in ${PC_KEYS[process.$_n]}; do
-                case "$_k" in command|replicas|gpu) continue ;; esac
-                echo "    \"$(env_name "$_k")=$(container_value "${PC[process.$_n.$_k]}")\""
+            for _k in ${PC_KEYS[service.$_n]}; do
+                case "$_k" in image|command|start|health|replicas|gpu|mounts) continue ;; esac
+                echo "    \"$(env_name "$_k")=$(container_value "${PC[service.$_n.$_k]}")\""
             done
             echo ")"
         done
@@ -794,11 +785,6 @@ resolve_answers 0
 echo "==> Reading the server's config-schema version"
 TARGET_VERSION=""
 for e in "${CHOSEN[@]}"; do
-    if [ -n "$IMAGE_PREBUILT" ]; then
-        TARGET_VERSION="$IMAGE_VERSION"
-        echo "    ${ENV_LABEL[$e]:-$e}: $IMAGE_PREBUILT -> $IMAGE_VERSION ([image] version)"
-        continue
-    fi
     _ref="$(env_ref "$e")"
     _v="$(fetch_server_version "$PRODUCT_GIT_URL" "$_ref" "$(env_token "$e")")" || {
         echo "ERROR: could not read VERSION from $PRODUCT_GIT_URL at '$_ref' (${ENV_LABEL[$e]:-$e})" >&2
@@ -886,7 +872,6 @@ for name in ${PC_KEYS[server_env]:-}; do
     [ "${PC[server_env.$name]}" = "REPLACE_ME" ] && UNSET_VALUES+=("[server_env] $name")
 done
 for e in "${CHOSEN[@]}"; do
-    [ -n "$IMAGE_PREBUILT" ] && break
     [ -n "$(env_ref "$e")" ] || UNSET_VALUES+=("[env.$e] branch")
 done
 if [ ${#UNSET_VALUES[@]} -gt 0 ]; then

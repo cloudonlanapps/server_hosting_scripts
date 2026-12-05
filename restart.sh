@@ -254,16 +254,15 @@ export ENVIRONMENT
 
 # Generic extra-env passthrough (values already exported by restart-conf.sh and
 # inherited here). Emit the names-only override so compose forwards them.
-PROCESSES=()
+SERVICES=()
 if [ -n "${HOST_CONF:-}" ]; then
     load_shape "$HOST_CONF" || exit 1
 fi
-# A published image listens on its own port, not the server's 8000.
-PREBUILT="${IMAGE_PREBUILT:-}"
-if [ -n "${IMAGE_PORT:-}" ]; then
-    SERVER_PORT="${SERVER_PORT%:8000}:$IMAGE_PORT"
-    export SERVER_PORT
-fi
+# The services on the server's image get the server's settings.
+OWN_IMAGE_SERVICES=()
+for _s in "${SERVICES[@]}"; do
+    _i="SERVICE_${_s//-/_}_IMAGE"; [ -n "${!_i:-}" ] || OWN_IMAGE_SERVICES+=("$_s")
+done
 SCRIPTS_DIR="$(pwd)"
 NETWORK_ALIASES="$(network_aliases "$PROJECT_NAME")"
 export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK NETWORK_ALIASES PROJECT_NAME
@@ -275,7 +274,7 @@ CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
-write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${PROCESSES[*]}"
+write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${OWN_IMAGE_SERVICES[*]}"
 [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 
 echo "==> Port: $PORT"
@@ -302,11 +301,6 @@ wait_for_healthy() {
     while [ $elapsed -lt $timeout ]; do
         local db_health=$(docker inspect --format='{{.State.Health.Status}}' "$db_container" 2>/dev/null || echo "unknown")
         local server_health=$(docker inspect --format='{{.State.Health.Status}}' "$server_container" 2>/dev/null || echo "unknown")
-        # A published image without a health check is ready once it runs.
-        if [ -n "$PREBUILT" ] && [ -z "${IMAGE_HEALTH:-}" ]; then
-            [ "$(docker inspect --format='{{.State.Running}}' "$server_container" 2>/dev/null)" = true ] \
-                && server_health=healthy || server_health=starting
-        fi
         local server_running=$(docker inspect --format='{{.State.Running}}' "$server_container" 2>/dev/null || echo "false")
 
         if [ "$server_running" = "false" ]; then
