@@ -295,6 +295,12 @@ fetched before, and `uv.lock`'s hashes check each one. When PyPI is unreachable
 from a host but the cache holds every package, `UV_OFFLINE=1` for a deploy
 installs from the cache alone.
 
+A deploy resolves the branch to the commit it names now, and builds in layers
+keyed on it: the source at that commit, then the dependencies from
+`pyproject.toml` and `uv.lock` alone, then the project. A commit that changes
+only code reuses the installed packages; redeploying the same commit reuses
+the whole image.
+
 A deploy builds the new image before it stops the stack, so a failed build
 leaves the running server up.
 

@@ -1,91 +1,77 @@
 # syntax=docker/dockerfile:1
 #
-# The deploy's image: this host's template (Dockerfile.base, built by
-# refresh-base.sh) plus the server's code. Only what changes between deploys
-# is here: the clone, its dependencies and the entrypoint.
+# The deploy's image: this host's template (Dockerfile.base or the product's
+# own, built by refresh-base.sh) plus the server's code. Only what changes
+# between deploys is here: the source, its dependencies and the entrypoint.
 #
-# deploy.sh passes BASE_IMAGE, the template's tag for this Dockerfile.base, and
-# builds the template first if this host does not have it.
+# deploy.sh passes BASE_IMAGE, the template's tag, and builds the template
+# first if this host does not have it.
+#
+# Built in layers that change at different rates, so a deploy rebuilds only
+# what moved:
+#   the source at one commit       rebuilt when the commit changes
+#   the dependencies (uv.lock)     rebuilt when pyproject.toml or uv.lock change
+#   the project itself             rebuilt when the commit changes
+# A redeploy of the same commit is a cache hit throughout.
 ARG BASE_IMAGE
-FROM ${BASE_IMAGE}
 
-WORKDIR /app
+# ── The source, at one commit ───────────────────────────────────────────────
+FROM ${BASE_IMAGE} AS src
 
-# Everything from here is rebuilt on every deploy: deploy.sh passes a new
-# DEPLOY_ID each time, and its first use below (the clone) misses the cache.
-# This stands in for --no-cache, which would also empty the uv cache mount.
+# DEPLOY_ID is the commit being deployed, which deploy.sh resolves from the
+# branch or tag before building: the cache key for this stage, so the same
+# commit is never fetched twice and a new one always is. (It was once a
+# timestamp that rebuilt everything on every deploy.) Without it, REPO_BRANCH
+# is fetched as it stands.
 ARG DEPLOY_ID=
+ARG REPO_BRANCH=
+ARG GIT_URL
 
-# Clone the source over http(s), from any git host.
-#
 # For private repos the token arrives as a BuildKit secret mounted at
 # /run/secrets/gh_token, not as a build arg. A build arg is substituted into
 # the RUN instruction itself, so the token ends up in BuildKit's output and in
 # `docker history` for the resulting image — readable by anyone who can pull
 # it. The secret is a tmpfs file that exists only for this RUN and enters no
-# layer.
+# layer, and it reaches git through an askpass helper, never a URL: so it is
+# in no command line and never written to /app/.git/config.
 #
-# REPO_BRANCH accepts a branch, a tag, OR a full/short commit SHA. Left empty
-# it defaults to main.
-#
-# `git clone --branch` resolves branches and tags but rejects a raw SHA
-# ("fatal: Remote branch <sha> not found in upstream origin"), which is why
-# deploying a specific commit was previously impossible. We keep that fast
-# single-branch path for the common case and fall back to a full clone plus a
-# detached checkout when the ref is a commit.
-ARG REPO_BRANCH=
-ARG GIT_URL
+# The ref may be a branch, a tag, or a full or short commit id. A shallow fetch
+# of it works for all but a short id, which falls back to a full fetch.
 RUN --mount=type=secret,id=gh_token \
     if [ -z "$GIT_URL" ]; then \
         echo "ERROR: GIT_URL build arg is required"; \
         exit 1; \
     fi; \
-    REPO_REF="${REPO_BRANCH:-main}"; \
-    CLONE_URL="$GIT_URL"; \
+    REPO_REF="${DEPLOY_ID:-${REPO_BRANCH:-main}}"; \
     export GIT_TERMINAL_PROMPT=0; \
     if [ -s /run/secrets/gh_token ]; then \
         printf '#!/bin/sh\ncase "$1" in Username*) echo git ;; *) head -1 /run/secrets/gh_token ;; esac\n' > /tmp/askpass; \
         chmod 700 /tmp/askpass; \
         export GIT_ASKPASS=/tmp/askpass; \
     fi; \
-    echo "==> Deploy ${DEPLOY_ID}: fetching ${REPO_REF}"; \
-    if git clone --branch "$REPO_REF" --single-branch "$CLONE_URL" /app 2>/tmp/clone_err; then \
-        echo "==> Checked out ${REPO_REF} (branch or tag)"; \
+    echo "==> Fetching ${REPO_REF}${REPO_BRANCH:+ (${REPO_BRANCH})}"; \
+    git init -q /app && git -C /app remote add origin "$GIT_URL"; \
+    if git -C /app fetch -q --depth 1 origin "$REPO_REF" 2>/tmp/clone_err; then \
+        git -C /app checkout -q --detach FETCH_HEAD; \
+    elif git -C /app fetch -q origin 2>>/tmp/clone_err \
+            && git -C /app checkout -q --detach "$REPO_REF" 2>>/tmp/clone_err; then \
+        :; \
     else \
-        echo "==> ${REPO_REF} is not a branch or tag; retrying as a commit"; \
-        # cd out of /app first: it is the WORKDIR, so it is this shell's cwd, \
-        # and removing it leaves git unable to resolve a working directory. \
-        cd / && rm -rf /app; \
-        if git clone "$CLONE_URL" /app 2>>/tmp/clone_err; then \
-            git -C /app checkout --detach "$REPO_REF" 2>>/tmp/clone_err \
-            || { echo ""; \
-                 echo "ERROR: '${REPO_REF}' is not a branch, tag, or commit in this repository."; \
-                 echo ""; \
-                 cat /tmp/clone_err; \
-                 exit 1; }; \
-            echo "==> Checked out ${REPO_REF} (commit)"; \
-        else \
-            echo ""; \
-            echo "ERROR: Failed to clone repository."; \
-            if [ ! -s /run/secrets/gh_token ]; then \
-                echo "The repo may be private: name a git_token for this environment."; \
-            fi; \
-            echo ""; \
-            cat /tmp/clone_err; \
-            exit 1; \
+        echo ""; \
+        echo "ERROR: could not fetch '${REPO_REF}' from the repository."; \
+        if [ ! -s /run/secrets/gh_token ]; then \
+            echo "The repo may be private: name a git_token for this environment."; \
         fi; \
+        echo ""; \
+        cat /tmp/clone_err; \
+        exit 1; \
     fi; \
     echo "==> Deployed commit: $(git -C /app rev-parse HEAD)"; \
-    # The clone URL carries the token, and git writes it verbatim into
-    # /app/.git/config, where it survives into the image and every container
-    # started from it. Reset the remote to the plain URL.
-    #
-    # /app/.git itself is kept on purpose: the commit recorded there is the
-    # only record of what a running container was built from, and it was the
-    # sole way to establish what a two-month-old production deployment was
-    # actually serving. Stripping the credential keeps the traceability.
+    # /app/.git is kept on purpose: the commit recorded there is the only
+    # record of what a running container was built from, and it was the sole
+    # way to establish what a two-month-old production deployment was actually
+    # serving. Nothing in it may carry a credential.
     rm -f /tmp/askpass; \
-    git -C /app remote set-url origin "$GIT_URL"; \
     if git -C /app config --get-regexp '^remote\..*\.url$' | grep -qE '://[^/@[:space:]]+@'; then \
         echo "ERROR: a credential survives in /app/.git/config"; \
         exit 1; \
@@ -93,30 +79,33 @@ RUN --mount=type=secret,id=gh_token \
     # Remove git static folder - will be mounted from host
     && rm -rf /app/static
 
+# ── The image ───────────────────────────────────────────────────────────────
+FROM ${BASE_IMAGE}
+
+WORKDIR /app
+
 # Install dependencies (without dev dependencies).
 #
 # uv's download cache is a BuildKit cache mount, kept on the host across
 # builds (one run with --no-cache gets an empty one), so a deploy downloads
 # only the packages this host has not fetched before; uv.lock's hashes check
 # every one. The venv gets copies, since the cache is not in the image.
-#
-# UV_OFFLINE set (any value) installs from that cache alone, never asking
-# PyPI: for a day PyPI is unreachable from this host and the cache already
-# holds every package uv.lock names.
 ENV UV_LINK_MODE=copy
 ARG UV_OFFLINE=
 # The product's uv extras ([server] extras), comma-separated.
 ARG UV_EXTRAS=
+COPY docker-uv-sync.sh /usr/local/bin/docker-uv-sync.sh
+
+# The dependencies first, from the lock alone: a commit that changes only code
+# reuses this layer, and with it every installed package.
+COPY --from=src /app/pyproject.toml /app/uv.lock /app/
 RUN --mount=type=cache,id=server_hosting_uv,target=/root/.cache/uv \
-    EXTRA_ARGS=""; \
-    for e in $(echo "$UV_EXTRAS" | tr ',' ' '); do EXTRA_ARGS="$EXTRA_ARGS --extra $e"; done; \
-    [ -z "$EXTRA_ARGS" ] || echo "==> uv extras:$EXTRA_ARGS"; \
-    if [ -n "$UV_OFFLINE" ]; then \
-        echo "==> uv sync offline, from this host's cache"; \
-        uv sync --frozen --no-dev $EXTRA_ARGS --offline; \
-    else \
-        env -u UV_OFFLINE uv sync --frozen --no-dev $EXTRA_ARGS; \
-    fi
+    docker-uv-sync.sh --no-install-project
+
+# Then the source, and the project itself.
+COPY --from=src /app /app
+RUN --mount=type=cache,id=server_hosting_uv,target=/root/.cache/uv \
+    docker-uv-sync.sh
 
 # The venv is complete once built, and the cache above is not in the image:
 # entrypoint.sh's `uv run` must use the venv as it is, not sync it again,

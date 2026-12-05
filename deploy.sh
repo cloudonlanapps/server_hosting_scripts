@@ -8,6 +8,8 @@ cd "$(dirname "$0")"
 source "./lib_extra_env.sh"
 # shellcheck source=lib_compose.sh
 source "./lib_compose.sh"
+# shellcheck source=lib_git.sh
+source "./lib_git.sh"
 
 # Usage: ./deploy.sh --project NAME --git-url URL --bootstrap-password PASS --postgres-password PASS [options]
 #
@@ -604,12 +606,16 @@ fi
 
 # Build while the old stack still runs: a build that fails (a slow PyPI, a
 # broken clone) leaves it up, and the outage is only the restart.
-# No --no-cache: it would also empty uv's cache mount. DEPLOY_ID, new each
-# time, makes the clone and every step after it run again instead; the
-# template's layers are this host's own image and are never rebuilt here.
-echo "==> Building the image on $BASE_IMAGE..."
-DEPLOY_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+# No --no-cache: it would also empty uv's cache mount. DEPLOY_ID is the commit
+# the branch names now, resolved here: the build's cache key, so a new commit
+# is fetched and built, and the same one is reused as it is. The template's
+# layers are this host's own image and are never rebuilt here.
+DEPLOY_ID="$(resolve_commit "$GIT_URL" "${REPO_BRANCH:-main}" "$GITHUB_TOKEN")" || {
+    echo "ERROR: could not resolve '${REPO_BRANCH:-main}' to a commit; nothing was changed." >&2
+    exit 1
+}
 export DEPLOY_ID
+echo "==> Building the image on $BASE_IMAGE, at ${DEPLOY_ID}..."
 docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" build
 
 echo "==> Stopping existing containers for $COMPOSE_PROJECT_NAME..."
