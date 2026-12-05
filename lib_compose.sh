@@ -17,7 +17,8 @@ load_shape() {
     local out
     out="$(bash -c '
         source "$1" >/dev/null || exit 1
-        for v in SERVER_APP SERVER_MIGRATE SERVER_BOOTSTRAP SERVER_SETUP SHARED_MODE MOUNTS SERVER_NETWORK; do
+        for v in SERVER_APP SERVER_MIGRATE SERVER_BOOTSTRAP SERVER_SETUP SHARED_MODE MOUNTS SERVER_NETWORK \
+                 IMAGE_PREBUILT IMAGE_PORT IMAGE_HEALTH; do
             [ -n "${!v+x}" ] && declare -p "$v"
         done
         if [ -n "${PROCESSES+x}" ]; then
@@ -142,14 +143,16 @@ write_core_override() {
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_DB: ${POSTGRES_DB}
 YAML
-        else
+        elif [ "$kind" = sqlite ]; then
             echo "    environment:"
             echo "      DATABASE_KIND: sqlite"
             echo "      DATA_DIR: /data"
+        elif [ $# -gt 0 ]; then
+            echo "    environment:"
         fi
         for e in "$@"; do echo "      $e"; done
         local vols=() m
-        [ "$kind" != postgres ] && vols+=('${DATA_DIR}:/data')
+        [ "$kind" = sqlite ] && vols+=('${DATA_DIR}:/data')
         # Not $([ ro ] && echo :ro): its status, 1 for rw, would stop the
         # deploy under set -e.
         case "${SHARED_MODE:-}" in
@@ -157,7 +160,16 @@ YAML
             rw) vols+=("${SHARED_DIR:?}:/shared") ;;
         esac
         [ -n "${MOUNTS+x}" ] && for m in "${MOUNTS[@]}"; do vols+=("$m"); done
-        if [ ${#vols[@]} -gt 0 ]; then
+        # A published image gets only what it is given: not the server's
+        # upload and static directories.
+        if [ -n "${IMAGE_PREBUILT:-}" ]; then
+            if [ ${#vols[@]} -gt 0 ]; then
+                echo "    volumes: !override"
+                for m in "${vols[@]}"; do echo "      - $m"; done
+            else
+                echo "    volumes: !reset []"
+            fi
+        elif [ ${#vols[@]} -gt 0 ]; then
             echo "    volumes:"
             for m in "${vols[@]}"; do echo "      - $m"; done
         fi
@@ -208,6 +220,23 @@ YAML
         echo "  server:"
         # Named, so the processes can run the image the server builds.
         [ ${#procs[@]} -gt 0 ] && echo "    image: $image"
+        # A published image, run as it is: nothing to build, none of the
+        # server's secrets, and its own health check or none.
+        if [ -n "${IMAGE_PREBUILT:-}" ]; then
+            echo "    image: $IMAGE_PREBUILT"
+            echo "    build: !reset null"
+            echo "    secrets: !reset []"
+            echo "    healthcheck:"
+            if [ -n "${IMAGE_HEALTH:-}" ]; then
+                echo "      test: [\"CMD-SHELL\", $(yaml_list "$IMAGE_HEALTH" | sed 's/^\[//; s/\]$//')]"
+                echo "      interval: 10s"
+                echo "      timeout: 5s"
+                echo "      retries: 5"
+                echo "      start_period: 10s"
+            else
+                echo "      disable: true"
+            fi
+        fi
         if [ -n "${UV_EXTRAS:-}" ]; then
             echo "    build:"
             echo "      args:"
@@ -297,6 +326,7 @@ database_url_for() {
     case "$1" in
         postgres) printf 'postgresql+asyncpg://%s:%s@db:5432/%s' "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" ;;
         sqlite)   printf 'sqlite:////data/db/server.db' ;;
+        none)     printf '' ;;
         *) echo "ERROR: unknown database kind: $1" >&2; return 1 ;;
     esac
 }

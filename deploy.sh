@@ -323,6 +323,14 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# What the server runs, the processes beside it, and whether it is a published
+# image rather than a server built from a repository: from the host conf.
+PROCESSES=()
+if [ -n "$HOST_CONF" ]; then
+    load_shape "$HOST_CONF" || exit 1
+fi
+PREBUILT="${IMAGE_PREBUILT:-}"
+
 # The values are read; nothing this script starts needs a second copy.
 unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_GITHUB_TOKEN
 
@@ -340,13 +348,20 @@ fi
 
 case "$DATABASE_KIND" in
     postgres|sqlite) ;;
+    none) [ -n "$PREBUILT" ] || { echo "ERROR: --database none is for a prebuilt image only"; exit 1; } ;;
     *) echo "ERROR: --database must be postgres or sqlite, not '$DATABASE_KIND'"; exit 1 ;;
 esac
 
 # Validate required arguments. A postgres stack has always needed all four
 # secrets; a sqlite one has no database password, and the signing key and the
 # bootstrap password belong to servers that sign tokens or seed an admin.
-if [ "$DATABASE_KIND" = sqlite ]; then
+if [ -n "$PREBUILT" ]; then
+    if [ -z "$PROJECT_NAME" ]; then
+        echo "ERROR: --project is required"
+        show_usage
+        exit 1
+    fi
+elif [ "$DATABASE_KIND" = sqlite ]; then
     if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ]; then
         echo "ERROR: --project and --git-url are required"
         show_usage
@@ -358,8 +373,9 @@ elif [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ] || [ -z "$BOOTSTRAP_PASSWORD" ]
     exit 1
 fi
 
-# Server mode requires --git-branch and --allowed-websites
-if [ "$DEV_MODE" = false ]; then
+# Server mode requires --git-branch and --allowed-websites, except for a
+# published image, which has neither a branch nor a browser calling it.
+if [ "$DEV_MODE" = false ] && [ -z "$PREBUILT" ]; then
     if [ -z "$GIT_BRANCH" ]; then
         echo "ERROR: --git-branch is required in server mode (e.g., --git-branch main, --git-branch release)"
         echo "  Use --dev for development mode (clones repo's default branch)"
@@ -453,8 +469,11 @@ export DB_CONTAINER_NAME SERVER_CONTAINER_NAME
 if [ "$DEV_MODE" = true ]; then
     CORS_ALLOWED_ORIGINS="*"
 else
-    # Convert comma-separated domains to https:// prefixed origins
-    CORS_ALLOWED_ORIGINS=$(echo "$ALLOWED_WEBSITES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed 's|^|https://|' | tr '\n' ',' | sed 's/,$//')
+    # Convert comma-separated domains to https:// prefixed origins. None (a
+    # prebuilt image), or "none" (a service only other services call), gives
+    # no origin, not "https://".
+    CORS_ALLOWED_ORIGINS=""
+    [ -n "$ALLOWED_WEBSITES" ] && [ "$ALLOWED_WEBSITES" != none ] && CORS_ALLOWED_ORIGINS=$(echo "$ALLOWED_WEBSITES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed 's|^|https://|' | tr '\n' ',' | sed 's/,$//')
 fi
 
 # Apply custom overrides
@@ -515,10 +534,10 @@ echo "==> Setting up environment..."
 
 # Determine port binding
 if [ "$DEV_MODE" = true ]; then
-    SERVER_PORT="${PORT}:8000"
+    SERVER_PORT="${PORT}:${IMAGE_PORT:-8000}"
     echo "    Dev mode: Server exposed on port $PORT"
 else
-    SERVER_PORT="127.0.0.1:${PORT}:8000"
+    SERVER_PORT="127.0.0.1:${PORT}:${IMAGE_PORT:-8000}"
     echo "    Server bound to localhost:$PORT (use nginx to proxy)"
 fi
 
@@ -552,10 +571,6 @@ export REPO_BRANCH
 # value is written to disk.
 # The database, the secrets this deployment has, what the server runs and the
 # processes beside it come from the generated core file (lib_compose.sh).
-PROCESSES=()
-if [ -n "$HOST_CONF" ]; then
-    load_shape "$HOST_CONF" || exit 1
-fi
 SCRIPTS_DIR="$(pwd)"
 NETWORK_ALIASES="$(network_aliases "$PROJECT_NAME")"
 export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK NETWORK_ALIASES PROJECT_NAME
@@ -593,7 +608,8 @@ if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
 fi
 
 if [ "$RENDER_ONLY" = true ]; then
-    BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
+    BASE_IMAGE=""
+    [ -n "$PREBUILT" ] || BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
     export BASE_IMAGE
     echo "==> Render only: the compose config this deploy would bring up"
     docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" config
@@ -607,10 +623,17 @@ fi
 # reused. This runs before the stack is stopped, so a slow or failed template
 # build leaves the running server alone. DEBIAN_MIRROR and
 # DEBIAN_SECURITY_MIRROR, if set, pick the mirrors for a build.
-BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
+# A published image has no template and is not built.
+BASE_IMAGE=""
 BASE_STATUS=0
-BASE_BUILT="$(./refresh-base.sh --check "${REFRESH_ARGS[@]}")" || BASE_STATUS=$?
+if [ -n "$PREBUILT" ]; then
+    BASE_STATUS=skip
+else
+    BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
+    BASE_BUILT="$(./refresh-base.sh --check "${REFRESH_ARGS[@]}")" || BASE_STATUS=$?
+fi
 case "$BASE_STATUS" in
+    skip) ;;
     0)
         echo "==> Template $BASE_IMAGE, built $BASE_BUILT"
         if { true >/dev/tty; } 2>/dev/null; then
@@ -665,6 +688,11 @@ fi
 # the branch names now, resolved here: the build's cache key, so a new commit
 # is fetched and built, and the same one is reused as it is. The template's
 # layers are this host's own image and are never rebuilt here.
+if [ -n "$PREBUILT" ]; then
+    # Pulled while the old stack still runs, for the same reason.
+    echo "==> Pulling $PREBUILT..."
+    docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" pull server
+else
 DEPLOY_ID="$(resolve_commit "$GIT_URL" "${REPO_BRANCH:-main}" "$GITHUB_TOKEN")" || {
     echo "ERROR: could not resolve '${REPO_BRANCH:-main}' to a commit; nothing was changed." >&2
     exit 1
@@ -672,6 +700,7 @@ DEPLOY_ID="$(resolve_commit "$GIT_URL" "${REPO_BRANCH:-main}" "$GITHUB_TOKEN")" 
 export DEPLOY_ID
 echo "==> Building the image on $BASE_IMAGE, at ${DEPLOY_ID}..."
 docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" build
+fi
 
 echo "==> Stopping existing containers for $COMPOSE_PROJECT_NAME..."
 # --remove-orphans also stops what an earlier deploy of a different shape left:
@@ -706,6 +735,11 @@ wait_for_healthy() {
     while [ $elapsed -lt $timeout ]; do
         local db_health=$(docker inspect --format='{{.State.Health.Status}}' "$db_container" 2>/dev/null || echo "unknown")
         local server_health=$(docker inspect --format='{{.State.Health.Status}}' "$server_container" 2>/dev/null || echo "unknown")
+        # A published image without a health check is ready once it runs.
+        if [ -n "$PREBUILT" ] && [ -z "${IMAGE_HEALTH:-}" ]; then
+            [ "$(docker inspect --format='{{.State.Running}}' "$server_container" 2>/dev/null)" = true ] \
+                && server_health=healthy || server_health=starting
+        fi
         local server_running=$(docker inspect --format='{{.State.Running}}' "$server_container" 2>/dev/null || echo "false")
 
         if [ "$server_running" = "false" ]; then

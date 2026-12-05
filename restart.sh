@@ -253,6 +253,12 @@ PROCESSES=()
 if [ -n "${HOST_CONF:-}" ]; then
     load_shape "$HOST_CONF" || exit 1
 fi
+# A published image listens on its own port, not the server's 8000.
+PREBUILT="${IMAGE_PREBUILT:-}"
+if [ -n "${IMAGE_PORT:-}" ]; then
+    SERVER_PORT="${SERVER_PORT%:8000}:$IMAGE_PORT"
+    export SERVER_PORT
+fi
 SCRIPTS_DIR="$(pwd)"
 NETWORK_ALIASES="$(network_aliases "$PROJECT_NAME")"
 export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK NETWORK_ALIASES PROJECT_NAME
@@ -291,6 +297,11 @@ wait_for_healthy() {
     while [ $elapsed -lt $timeout ]; do
         local db_health=$(docker inspect --format='{{.State.Health.Status}}' "$db_container" 2>/dev/null || echo "unknown")
         local server_health=$(docker inspect --format='{{.State.Health.Status}}' "$server_container" 2>/dev/null || echo "unknown")
+        # A published image without a health check is ready once it runs.
+        if [ -n "$PREBUILT" ] && [ -z "${IMAGE_HEALTH:-}" ]; then
+            [ "$(docker inspect --format='{{.State.Running}}' "$server_container" 2>/dev/null)" = true ] \
+                && server_health=healthy || server_health=starting
+        fi
         local server_running=$(docker inspect --format='{{.State.Running}}' "$server_container" 2>/dev/null || echo "false")
 
         if [ "$server_running" = "false" ]; then
