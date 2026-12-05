@@ -179,6 +179,27 @@ pc() {
 
 parse_product_conf "$DEFAULTS_FILE"
 
+# A section this file does not know is an error, not something to skip: a typo
+# in a section name ([server-env], [env.production]) would otherwise drop every
+# setting under it without a word, and the server would start on its defaults.
+known_section() {
+    case "$1" in
+        product|tooling|nginx|email_service|server_env) return 0 ;;
+        env.*|email_service.*|server_env.*)
+            local e
+            for e in "${KNOWN_ENVS[@]}"; do [ "${1#*.}" = "$e" ] && return 0; done
+            return 1 ;;
+    esac
+    return 1
+}
+for _s in "${!PC_KEYS[@]}"; do
+    known_section "$_s" || {
+        echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
+        echo "       Known: [product] [tooling] [nginx] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
+        exit 1; }
+done
+
 # [nginx] is for nginx alone: each key becomes NGINX_<KEY> in the host conf,
 # where setup-nginx.sh and audit-security.sh read it over security.conf. None
 # of it reaches the server. The upload size is not one of them: it is asked,
@@ -421,6 +442,11 @@ render_conf() {
             echo "    \"$(env_name "$k")=$(printf '%s' "${PC[$sect.$k]}")\""
         done
     done
+    # [server_env] is passthrough and nothing else, so every key in it goes to
+    # the server, even one named like a setting the installer reads elsewhere.
+    for k in ${PC_KEYS[server_env]:-}; do
+        echo "    \"$(env_name "$k")=$(printf '%s' "${PC[server_env.$k]}")\""
+    done
     # Set from one answer so nginx and the server cannot disagree about it.
     echo "    \"MAX_VIDEO_UPLOAD_SIZE_MB=$MAX_UPLOAD_MB\""
     echo ")"
@@ -434,6 +460,9 @@ render_conf() {
                 is_server_key "$k" || continue
                 echo "    \"$(env_name "$k")=${PC[$sect.$k]}\""
             done
+        done
+        for k in ${PC_KEYS[server_env.$e]:-}; do
+            echo "    \"$(env_name "$k")=${PC[server_env.$e.$k]}\""
         done
         echo ")"
     done
@@ -543,6 +572,9 @@ for sect in product email_service; do
         is_server_key "$name" || continue
         [ "${PC[$sect.$name]}" = "REPLACE_ME" ] && UNSET_VALUES+=("[$sect] $name")
     done
+done
+for name in ${PC_KEYS[server_env]:-}; do
+    [ "${PC[server_env.$name]}" = "REPLACE_ME" ] && UNSET_VALUES+=("[server_env] $name")
 done
 for e in "${CHOSEN[@]}"; do
     [ -n "$(env_ref "$e")" ] || UNSET_VALUES+=("[env.$e] branch")
