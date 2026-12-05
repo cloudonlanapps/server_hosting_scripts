@@ -136,5 +136,8 @@ if [ -z "$GOLDEN" ] && [ "$UPDATE" = 0 ]; then
     done
 fi
 
-if [ "$UPDATE" = 1 ]; then echo "goldens written"; exit 0; fi
+if [ "$UPDATE" = 1 ]; then
+    [ "$FAILED" = 0 ] || { echo "goldens written, but some runs FAILED (above)"; exit 1; }
+    echo "goldens written"; exit 0
+fi
 [ "$FAILED" = 0 ] && echo "render check passed" || { echo "render check FAILED"; exit 1; }
