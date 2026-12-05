@@ -111,8 +111,9 @@ yaml_list() {
 #   postgres: the database service, the server waiting on it, and the
 #   postgres password. Written so that, merged with docker-compose.yml, it is
 #   exactly the stack this tooling always brought up (tests/render_check.sh).
-#   sqlite: no database service; the server keeps its database in its own data
-#   directory, mounted whole at /data and named to it as DATA_DIR.
+#   sqlite, external: no database service; the server is given its database's
+#   URL (a file under /data or /shared, or a database on the network), and its
+#   data directory is mounted whole at /data and named to it as DATA_DIR.
 #
 #   Each process is the server's service from docker-compose.yml (extends),
 #   with what this file adds to the server, its own command and settings,
@@ -143,16 +144,16 @@ write_core_override() {
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_DB: ${POSTGRES_DB}
 YAML
-        elif [ "$kind" = sqlite ]; then
+        elif [ "$kind" = sqlite ] || [ "$kind" = external ]; then
             echo "    environment:"
-            echo "      DATABASE_KIND: sqlite"
+            echo "      DATABASE_KIND: $kind"
             echo "      DATA_DIR: /data"
         elif [ $# -gt 0 ]; then
             echo "    environment:"
         fi
         for e in "$@"; do echo "      $e"; done
         local vols=() m
-        [ "$kind" = sqlite ] && vols+=('${DATA_DIR}:/data')
+        case "$kind" in sqlite|external) vols+=('${DATA_DIR}:/data') ;; esac
         # Not $([ ro ] && echo :ro): its status, 1 for rw, would stop the
         # deploy under set -e.
         case "${SHARED_MODE:-}" in
@@ -320,12 +321,13 @@ YAML
     chmod 600 "$path"
 }
 
-# database_url_for <kind> — the URL the server is given, mounted as a secret.
-# postgres reads POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB.
+# database_url_for <kind> — the URL the server is given, mounted as a secret,
+# for the stacks that build their own: postgres reads POSTGRES_USER /
+# POSTGRES_PASSWORD / POSTGRES_DB. sqlite and external stacks are given theirs
+# (DEPLOY_DATABASE_URL, from the product config's database_url).
 database_url_for() {
     case "$1" in
         postgres) printf 'postgresql+asyncpg://%s:%s@db:5432/%s' "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" ;;
-        sqlite)   printf 'sqlite:////data/db/server.db' ;;
         none)     printf '' ;;
         *) echo "ERROR: unknown database kind: $1" >&2; return 1 ;;
     esac

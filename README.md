@@ -221,13 +221,20 @@ over http.
 [native_deploy](https://github.com/cloudonlanapps/native_deploy) reads from a
 section of the same name, so one service is described the same way to both.
 
-- `database = postgres | sqlite` (default `postgres`). sqlite: no database
-  container and no `postgres_password`; the server's data directory is mounted
-  whole at `/data` (`DATA_DIR=/data`) and `DATABASE_URL` is
-  `sqlite:////data/db/server.db`. `secret_key` and `bootstrap_password` are
-  needed only if the server signs tokens or seeds an admin; name them in
-  `[env.<env>]` if it does. `just reset` and `just restore-backup` handle
-  postgres only, and refuse a sqlite deployment.
+- `database_url` — where the server's database is; in `[env.<env>]` for one
+  environment. Every environment names the same kind.
+  - `sqlite:///<data>/db/server.db` — a file in the server's data directory
+    (or under `<shared>/`, with `shared = rw`). No database container.
+  - `postgresql+asyncpg://user@host:5432/name`, or `@<pass entry>` holding the
+    URL — a database on the network, used as it is. A URL with a password in
+    it is refused: keep it in pass.
+  - Left out: a PostgreSQL container beside the server, as always.
+
+  For the first two there is no `postgres_password`, and `secret_key` and
+  `bootstrap_password` are needed only if the server signs tokens or seeds an
+  admin; name them in `[env.<env>]` if it does. The server's data directory is
+  mounted whole at `/data` (`DATA_DIR=/data`). `just reset` and
+  `just restore-backup` handle the PostgreSQL container only.
 - `max_upload_mb = 50` — the largest upload the server takes, in MB: given to
   the server as `MAX_VIDEO_UPLOAD_SIZE_MB` and to nginx as its body limit (5 MB
   above, for the request's envelope), so the two cannot disagree. A product

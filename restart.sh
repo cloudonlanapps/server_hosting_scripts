@@ -52,6 +52,7 @@ PROJECT_NAME=""
 BOOTSTRAP_PASSWORD="${DEPLOY_BOOTSTRAP_PASSWORD:-}"
 POSTGRES_PASSWORD="${DEPLOY_POSTGRES_PASSWORD:-}"
 SECRET_KEY="${DEPLOY_SECRET_KEY:-}"
+GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 DEV_MODE=false
 GIT_BRANCH=""
 STACK_NAME=""
@@ -152,7 +153,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY
+unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_DATABASE_URL
 
 # Validate required arguments. The secrets a stack needs depend on its
 # database, which .deploy.env records, so they are checked once it is loaded.
@@ -202,6 +203,10 @@ if [ "$DATABASE_KIND" = postgres ] && { [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$P
     show_usage
     exit 1
 fi
+case "$DATABASE_KIND" in
+    sqlite|external)
+        [ -n "$GIVEN_DATABASE_URL" ] || { echo "ERROR: a $DATABASE_KIND stack needs the database's URL in DEPLOY_DATABASE_URL (restart-conf.sh sets it)"; exit 1; } ;;
+esac
 
 # Build CORS origins from saved ALLOWED_WEBSITES
 if [ "$DEV_MODE" = true ]; then
@@ -234,7 +239,7 @@ export SECRET_KEY
 export BOOTSTRAP_PASSWORD
 # Assembled here for the same reason as in deploy.sh: the password is a mounted
 # secret now, so compose can no longer interpolate it into the URL.
-DATABASE_URL="$(database_url_for "$DATABASE_KIND")"
+DATABASE_URL="${GIVEN_DATABASE_URL:-$(database_url_for "$DATABASE_KIND")}"
 export DATABASE_URL
 export DATA_DIR
 export SERVER_PORT

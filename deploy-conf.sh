@@ -135,6 +135,10 @@ else
     POSTGRES_PASSWORD_PASS=""
     _v="${ENV}_SECRET_KEY_PASS"; SECRET_KEY_PASS="${!_v:-}"
 fi
+# The database the product config names (database_url): its URL as the server
+# sees it, or the pass entry holding it.
+_v="${ENV}_DATABASE_URL"; DATABASE_URL_VALUE="${!_v:-}"
+_v="${ENV}_DATABASE_URL_PASS"; DATABASE_URL_PASS="${!_v:-}"
 # The GitHub token is needed only to clone a private repository. A conf the
 # installer wrote (it carries CONF_SCHEMA_VERSION) names it per environment or
 # not at all: no name means the repository is public and the build clones it
@@ -160,7 +164,7 @@ fi
 SHARED_KEYS=()
 [ -n "$GITHUB_TOKEN_PASS" ] && SHARED_KEYS+=("$GITHUB_TOKEN_PASS")
 ENV_KEYS=()
-for _k in "$BOOTSTRAP_PASSWORD_PASS" "$POSTGRES_PASSWORD_PASS" "$SECRET_KEY_PASS"; do
+for _k in "$BOOTSTRAP_PASSWORD_PASS" "$POSTGRES_PASSWORD_PASS" "$SECRET_KEY_PASS" "$DATABASE_URL_PASS"; do
     [ -n "$_k" ] && ENV_KEYS+=("$_k")
 done
 ALL_KEYS=("${SHARED_KEYS[@]}" "${ENV_KEYS[@]}")
@@ -193,6 +197,7 @@ BOOTSTRAP_PASSWORD=""; POSTGRES_PASSWORD=""; SECRET_KEY=""
 [ -n "$BOOTSTRAP_PASSWORD_PASS" ] && BOOTSTRAP_PASSWORD=$(pass show "$BOOTSTRAP_PASSWORD_PASS")
 [ -n "$POSTGRES_PASSWORD_PASS" ] && POSTGRES_PASSWORD=$(pass show "$POSTGRES_PASSWORD_PASS")
 [ -n "$SECRET_KEY_PASS" ] && SECRET_KEY=$(pass show "$SECRET_KEY_PASS")
+[ -n "$DATABASE_URL_PASS" ] && DATABASE_URL_VALUE=$(pass show "$DATABASE_URL_PASS")
 
 # Optional generic extra-env passthrough: the conf may define
 #   <env>_EXTRA_ENV=( "NAME=literal" "NAME=@pass/key" ... )
@@ -220,6 +225,7 @@ STACK_NAME=""
 [ -n "$BOOTSTRAP_PASSWORD" ] && export DEPLOY_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD"
 [ -n "$POSTGRES_PASSWORD" ] && export DEPLOY_POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
 [ -n "$SECRET_KEY" ] && export DEPLOY_SECRET_KEY="$SECRET_KEY"
+[ -n "$DATABASE_URL_VALUE" ] && export DEPLOY_DATABASE_URL="$DATABASE_URL_VALUE"
 [ -n "$GITHUB_TOKEN" ] && export DEPLOY_GITHUB_TOKEN="$GITHUB_TOKEN"
 
 ARGS=(
