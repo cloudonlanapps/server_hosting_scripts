@@ -189,6 +189,26 @@ Missing ones are listed by name on the first deploy.
 
 ---
 
+## Optional sections of a product config
+
+A product config with none of these deploys exactly as before: one server,
+PostgreSQL beside it, the shared template image. `tests/render_check.sh` holds
+that line. Each section adds one capability, and any section the installer does
+not know stops the install by name.
+
+**`[server_env]`, `[server_env.<env>]`** — settings passed to the server as
+they are, for every environment or for one. Every key goes through, upper-cased;
+an `@pass/path` value becomes a mounted secret, as everywhere else.
+
+```ini
+[server_env]
+learning_language = mar
+api_key           = @myproduct/api-key
+
+[server_env.dev]
+log_level = debug
+```
+
 ## Commands once deployed
 
 Run `just` from the deployment directory. `<env>` is any name in `ENVS`.
