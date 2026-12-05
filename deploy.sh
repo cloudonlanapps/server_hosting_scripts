@@ -470,9 +470,10 @@ if [ "$DEV_MODE" = true ]; then
     CORS_ALLOWED_ORIGINS="*"
 else
     # Convert comma-separated domains to https:// prefixed origins. None (a
-    # prebuilt image, which no browser calls) gives none, not "https://".
+    # prebuilt image), or "none" (a service only other services call), gives
+    # no origin, not "https://".
     CORS_ALLOWED_ORIGINS=""
-    [ -n "$ALLOWED_WEBSITES" ] && CORS_ALLOWED_ORIGINS=$(echo "$ALLOWED_WEBSITES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed 's|^|https://|' | tr '\n' ',' | sed 's/,$//')
+    [ -n "$ALLOWED_WEBSITES" ] && [ "$ALLOWED_WEBSITES" != none ] && CORS_ALLOWED_ORIGINS=$(echo "$ALLOWED_WEBSITES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed 's|^|https://|' | tr '\n' ',' | sed 's/,$//')
 fi
 
 # Apply custom overrides

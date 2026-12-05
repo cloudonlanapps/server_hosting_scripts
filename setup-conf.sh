@@ -879,7 +879,7 @@ for e in "${CHOSEN[@]}"; do
     pv="${e}_PORT"; old="${OLD_PORT[$e]:-}"
     if [ -n "$old" ] && [ "$old" != "${!pv}" ]; then
         _sites="$(pc "env.$e" websites '')"
-        if [ -n "$_sites" ]; then
+        if [ -n "$_sites" ] && [ "$_sites" != none ]; then
             domain="${_sites%%,*}"
             echo
             echo "!! ${e}_PORT changed $old -> ${!pv}. The nginx vhost for $domain"

@@ -94,7 +94,8 @@ dev_GIT_BRANCH="main"         ; dev_PORT="8001"
 ```
 
 `prod` and `beta` must name a branch. A commit SHA is rejected for anything but
-`dev`.
+`dev`. `websites` are the origins a browser may call the API from (CORS); a
+service only other services call says so with `websites = none`.
 
 **3. Add whatever the server needs in its environment**, as
 `<env>_EXTRA_ENV` entries. A value starting with `@` is read from `pass`;
