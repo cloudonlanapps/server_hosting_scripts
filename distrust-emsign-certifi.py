@@ -11,7 +11,13 @@ import re
 import ssl
 import sys
 
-import certifi
+try:
+    import certifi
+except ModuleNotFoundError:
+    # A server that does not use certifi checks TLS against the system store,
+    # which the template already purged. Nothing to patch.
+    print("certifi is not installed; nothing to patch")
+    sys.exit(0)
 
 path = certifi.where()
 with open(path, encoding="ascii") as f:
