@@ -170,8 +170,9 @@ env_ref() {
 # Everything in the config is lowercase. These are the keys the installer reads
 # for itself; anything else in a section is passed to the server, upper-cased,
 # because that is what an environment variable looks like — a translation the
-# config should not have to carry.
-INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key "
+# config should not have to carry. [product] name is the deployment's name for
+# people (a deploy script's prompt), not a server setting.
+INSTALLER_KEYS=" name company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key "
 is_server_key() { case "$INSTALLER_KEYS" in *" $1 "*) return 1 ;; *) return 0 ;; esac; }
 env_name() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
