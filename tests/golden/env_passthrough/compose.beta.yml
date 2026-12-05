@@ -72,7 +72,7 @@ services:
       - mode: ingress
         host_ip: 127.0.0.1
         target: 8000
-        published: "8000"
+        published: "9012"
         protocol: tcp
     restart: unless-stopped
     secrets:

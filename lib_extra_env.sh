@@ -11,7 +11,11 @@
 #   Reads a bash array <array-var-name> whose entries are "NAME=spec". A spec
 #   beginning with '@' is resolved from `pass` (the remainder is the pass key);
 #   any other spec is a literal value. Each resolved value is exported into the
-#   current process env, and the variable names are collected into the global
+#   current process env: a literal as SHS_ENV_<NAME>, so that a server setting
+#   named like one of this shell's own variables (HOME, PATH, PORT) cannot
+#   change what the deploy does; a secret under its own name, which compose's
+#   secrets read, and refused when this shell already has a variable of that
+#   name. The variable names are collected into the global
 #   array EXTRA_NAMES, and additionally split into EXTRA_SECRET_NAMES (specs
 #   that came from `pass`) and EXTRA_PLAIN_NAMES (literals). Exits non-zero if
 #   a referenced pass key is missing.
@@ -42,6 +46,14 @@ resolve_extra_env() {
         printf '  - %s\n' "${missing[@]}" >&2
         exit 1
     fi
+    for entry in "${_entries[@]}"; do
+        name="${entry%%=*}"; spec="${entry#*=}"
+        if [[ "$spec" == @* ]] && [ -n "${!name+x}" ]; then
+            echo "ERROR: the secret $name has the name of a variable the deploy itself uses;" >&2
+            echo "       rename the setting (it is read from /run/secrets/${name,,})." >&2
+            exit 1
+        fi
+    done
 
     for entry in "${_entries[@]}"; do
         name="${entry%%=*}"
@@ -50,7 +62,7 @@ resolve_extra_env() {
             export "$name=$(pass show "${spec#@}")"
             EXTRA_SECRET_NAMES+=("$name")
         else
-            export "$name=$spec"
+            export "SHS_ENV_$name=$spec"
             EXTRA_PLAIN_NAMES+=("$name")
         fi
         EXTRA_NAMES+=("$name")
@@ -63,9 +75,9 @@ resolve_extra_env() {
 #   default "server") are the services that get them: the server and each
 #   process beside it.
 #
-#   Plain names become `environment:` entries in list form, so compose forwards
-#   each value from the process env at `up` time — values are never written to
-#   disk.
+#   Plain names become `environment:` entries in list form, NAME=${SHS_ENV_NAME},
+#   so compose fills each value from the process env at `up` time — values are
+#   never written to disk.
 #
 #   Secret names become compose secrets sourced from the same process env. The
 #   container then sees a tmpfs file at /run/secrets/<lowercased name> and no
@@ -89,7 +101,7 @@ write_extra_env_override() {
         if [ -n "$plain" ]; then
             echo "    environment:"
             for n in $plain; do
-                echo "      - $n"
+                echo "      - $n=\${SHS_ENV_$n}"
             done
         fi
         if [ -n "$secret" ]; then

@@ -72,7 +72,7 @@ services:
     ports:
       - mode: ingress
         target: 8000
-        published: "8000"
+        published: "8011"
         protocol: tcp
     restart: unless-stopped
     secrets:
