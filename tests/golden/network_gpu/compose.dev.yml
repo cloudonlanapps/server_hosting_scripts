@@ -87,14 +87,9 @@ services:
       retries: 3
       start_period: 1m0s
     image: cl_jobs-dev-server
-    labels:
-      server_hosting.alias: cl_jobs
     networks:
       default: {}
-      shared:
-        aliases:
-          - cl_jobs
-          - cl-jobs
+      shared: {}
     ports:
       - mode: ingress
         target: 8000
@@ -123,6 +118,7 @@ services:
   translate:
     command:
       - jobs-worker
+    container_name: cl_jobs-dev-translate
     depends_on:
       server:
         condition: service_healthy

@@ -73,6 +73,7 @@ show_usage() {
     echo "                      (default: <project>-<branch>)"
     echo "  --db-container-name NAME      Name the postgres container explicitly"
     echo "  --server-container-name NAME  Name the server container explicitly"
+    echo "  --container-names PATTERN     Name the services' containers: %s is the service"
     echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)"
     echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode)"
     echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
@@ -128,6 +129,7 @@ PACKAGE_NAME=""
 STACK_NAME=""
 DB_CONTAINER_ARG=""
 SERVER_CONTAINER_ARG=""
+CONTAINER_NAMES_ARG=""
 GIT_URL=""
 BOOTSTRAP_PASSWORD="${DEPLOY_BOOTSTRAP_PASSWORD:-}"
 POSTGRES_PASSWORD="${DEPLOY_POSTGRES_PASSWORD:-}"
@@ -184,6 +186,13 @@ while [ $# -gt 0 ]; do
             ;;
         --server-container-name=*)
             SERVER_CONTAINER_ARG="${1#*=}"
+            ;;
+        --container-names)
+            shift
+            CONTAINER_NAMES_ARG="$1"
+            ;;
+        --container-names=*)
+            CONTAINER_NAMES_ARG="${1#*=}"
             ;;
         --project)
             shift
@@ -466,7 +475,21 @@ fi
 # middle — <prefix>_<project>_postgres_<env>, not <prefix>_<project>_<env>_postgres.
 [ -n "$DB_CONTAINER_ARG" ] && DB_CONTAINER_NAME="$DB_CONTAINER_ARG"
 [ -n "$SERVER_CONTAINER_ARG" ] && SERVER_CONTAINER_NAME="$SERVER_CONTAINER_ARG"
-export DB_CONTAINER_NAME SERVER_CONTAINER_NAME
+# The services' containers, named like the server's: %s is the service. A
+# container's name is how other deployments on the shared network reach it.
+if [ -n "$CONTAINER_NAMES_ARG" ]; then
+    CONTAINER_NAME_PATTERN="$CONTAINER_NAMES_ARG"
+elif [ -n "$STACK_NAME" ]; then
+    CONTAINER_NAME_PATTERN="${STACK_NAME}_%s"
+else
+    CONTAINER_NAME_PATTERN="${COMPOSE_PROJECT_NAME}-%s"
+fi
+case "$CONTAINER_NAME_PATTERN" in
+    *%s*%s*|*%[!s]*) echo "ERROR: --container-names takes one %s and no other %: $CONTAINER_NAME_PATTERN"; exit 1 ;;
+    *%s*) ;;
+    *) echo "ERROR: --container-names needs a %s for the service: $CONTAINER_NAME_PATTERN"; exit 1 ;;
+esac
+export DB_CONTAINER_NAME SERVER_CONTAINER_NAME CONTAINER_NAME_PATTERN
 
 # Build CORS origins from --allowed-websites
 if [ "$DEV_MODE" = true ]; then
@@ -526,6 +549,7 @@ COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME
 STACK_NAME=$STACK_NAME
 DB_CONTAINER_NAME=$DB_CONTAINER_NAME
 SERVER_CONTAINER_NAME=$SERVER_CONTAINER_NAME
+CONTAINER_NAME_PATTERN=$CONTAINER_NAME_PATTERN
 ENVIRONMENT=$ENVIRONMENT
 REPO_BRANCH=$REPO_BRANCH
 ALLOWED_WEBSITES=$ALLOWED_WEBSITES
@@ -575,8 +599,7 @@ export REPO_BRANCH
 # The database, the secrets this deployment has, what the server runs and the
 # services beside it come from the generated core file (lib_compose.sh).
 SCRIPTS_DIR="$(pwd)"
-NETWORK_ALIASES="$(network_aliases "$PROJECT_NAME")"
-export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK NETWORK_ALIASES PROJECT_NAME
+export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK PROJECT_NAME
 if [ -n "${SERVER_NETWORK:-}" ] && [ -z "$SHARED_NETWORK" ]; then
     echo "ERROR: [server] network = shared, but no --shared-network was given"; exit 1
 fi
@@ -656,12 +679,7 @@ export BASE_IMAGE
 
 # Before anything is built or stopped: the shared network exists, and no other
 # deployment holds this host's GPU.
-if [ -n "$SHARED_NETWORK" ]; then
-    ensure_network "$SHARED_NETWORK" || exit 1
-    if [ "${SERVER_NETWORK:-}" = shared ]; then
-        check_alias_free "$PROJECT_NAME" "$COMPOSE_PROJECT_NAME" || exit 1
-    fi
-fi
+if [ -n "$SHARED_NETWORK" ]; then ensure_network "$SHARED_NETWORK" || exit 1; fi
 if [ "$HAS_GPU" = true ]; then check_gpu_free "$COMPOSE_PROJECT_NAME" || exit 1; fi
 
 # A deploy takes the stack down, rebuilds the image and brings it back, so on a

@@ -5,6 +5,7 @@ services:
       - mosquitto
       - -c
       - /mosquitto/config/mosquitto.conf
+    container_name: jobs-release-broker
     deploy:
       replicas: 1
     healthcheck:
@@ -101,6 +102,7 @@ services:
   worker-media:
     command:
       - jobs-worker
+    container_name: jobs-release-worker-media
     depends_on:
       server:
         condition: service_healthy

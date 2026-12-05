@@ -340,11 +340,11 @@ for e in "${KNOWN_ENVS[@]}"; do
 done
 
 # [server] network = shared: join the network every deployment on this host
-# shares, reachable there by the project's name from any environment.
+# shares, where each container is reached by its name, which is its
+# environment's own: every environment of every product runs side by side, and
+# a caller names the one it means.
 SERVER_NETWORK="$(pc server network '')"
-# client: join it to reach the services there, answering to no name, so any
-# number of deployments (every environment of one product) may.
-case "$SERVER_NETWORK" in ''|own|shared|client) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] network must be own, shared or client, not '$SERVER_NETWORK'" >&2; exit 1 ;; esac
+case "$SERVER_NETWORK" in ''|own|shared) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] network must be own or shared, not '$SERVER_NETWORK'" >&2; exit 1 ;; esac
 [ "$SERVER_NETWORK" = own ] && SERVER_NETWORK=""
 
 # [mounts]: <label> = <host path>:<container path>[:ro]. A host path starts at

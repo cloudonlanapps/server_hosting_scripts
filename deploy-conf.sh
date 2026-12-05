@@ -237,11 +237,11 @@ ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FIL
 [ -n "${IMAGE_TEMPLATE:-}" ] && ARGS+=(--template "$IMAGE_TEMPLATE")
 [ -n "${IMAGE_APT:-}" ] && ARGS+=(--apt "$IMAGE_APT")
 # The directory every deployment on this host shares, as native_deploy has one
-# per machine: a service used by every environment (one compute per host)
-# publishes there once.
+# per machine: a deployment publishes a file there, under a path of its own,
+# for the others to read.
 [ -n "${SHARED_MODE:-}" ] && ARGS+=(--shared-dir "$HOME/.local/share/server_hosting_shared")
-# The network every deployment on this host shares, one per host for the same
-# reason as the directory.
+# The network every deployment on this host shares, where each deployment's
+# containers are reached by name.
 [ -n "${SERVER_NETWORK:-}" ] && ARGS+=(--shared-network "server_hosting")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
@@ -250,6 +250,7 @@ ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FIL
 [ -n "$STACK_NAME" ] && ARGS+=(--stack-name "$STACK_NAME")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--db-container-name "${STACK_PREFIX}_${PROJECT}_postgres_${ENV}")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--server-container-name "${STACK_PREFIX}_${PROJECT}_server_${ENV}")
+[ -n "${STACK_PREFIX:-}" ] && ARGS+=(--container-names "${STACK_PREFIX}_${PROJECT}_%s_${ENV}")
 [ -n "${PACKAGE:-}" ] && ARGS+=(--package-name "$PACKAGE")
 [ ${#RENDER_ONLY_ARG[@]} -gt 0 ] && ARGS+=("${RENDER_ONLY_ARG[@]}")
 
