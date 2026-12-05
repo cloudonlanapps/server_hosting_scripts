@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 
 # shellcheck source=lib_extra_env.sh
 source "./lib_extra_env.sh"
+# shellcheck source=lib_compose.sh
+source "./lib_compose.sh"
 
 # Usage: ./deploy.sh --project NAME --git-url URL --bootstrap-password PASS --postgres-password PASS [options]
 #
@@ -70,6 +72,10 @@ show_usage() {
     echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)"
     echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode)"
     echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
+    echo "  --database KIND     postgres (default: a database container beside the server)"
+    echo "                      or sqlite (a file in the server's data directory; no"
+    echo "                      postgres password, and the signing key and bootstrap"
+    echo "                      password only if the server uses them)"
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
     echo "  Server entry point:  myproduct_server.main:app"
@@ -128,6 +134,7 @@ ALLOWED_WEBSITES=""
 EXTRA_ENV_NAMES=""
 EXTRA_SECRET_ENV_NAMES=""
 RENDER_ONLY=false
+DATABASE_KIND=postgres
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -200,6 +207,13 @@ while [ $# -gt 0 ]; do
         # render check (tests/render_check.sh) compares it across changes.
         --render-only)
             RENDER_ONLY=true
+            ;;
+        --database)
+            shift
+            DATABASE_KIND="$1"
+            ;;
+        --database=*)
+            DATABASE_KIND="${1#*=}"
             ;;
         --secret-key)
             shift
@@ -286,8 +300,21 @@ if [ "$RENDER_ONLY" = false ] && ! docker info &> /dev/null; then
     exit 1
 fi
 
-# Validate required arguments
-if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ] || [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ]; then
+case "$DATABASE_KIND" in
+    postgres|sqlite) ;;
+    *) echo "ERROR: --database must be postgres or sqlite, not '$DATABASE_KIND'"; exit 1 ;;
+esac
+
+# Validate required arguments. A postgres stack has always needed all four
+# secrets; a sqlite one has no database password, and the signing key and the
+# bootstrap password belong to servers that sign tokens or seed an admin.
+if [ "$DATABASE_KIND" = sqlite ]; then
+    if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ]; then
+        echo "ERROR: --project and --git-url are required"
+        show_usage
+        exit 1
+    fi
+elif [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ] || [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ]; then
     echo "ERROR: --project, --git-url, --bootstrap-password (or DEPLOY_BOOTSTRAP_PASSWORD), and --postgres-password (or DEPLOY_POSTGRES_PASSWORD) are required"
     show_usage
     exit 1
@@ -308,13 +335,15 @@ if [ "$DEV_MODE" = false ]; then
 fi
 
 
-# Validate password lengths
-if [ ${#BOOTSTRAP_PASSWORD} -lt 6 ]; then
-    echo "ERROR: Bootstrap password must be at least 6 characters"
-    exit 1
+# Validate password lengths. A sqlite stack checks only the ones it was given.
+if [ -n "$BOOTSTRAP_PASSWORD" ] || [ "$DATABASE_KIND" = postgres ]; then
+    if [ ${#BOOTSTRAP_PASSWORD} -lt 6 ]; then
+        echo "ERROR: Bootstrap password must be at least 6 characters"
+        exit 1
+    fi
 fi
 
-if [ ${#POSTGRES_PASSWORD} -lt 6 ]; then
+if [ "$DATABASE_KIND" = postgres ] && [ ${#POSTGRES_PASSWORD} -lt 6 ]; then
     echo "ERROR: Postgres password must be at least 6 characters"
     exit 1
 fi
@@ -326,8 +355,10 @@ fi
 # different one and invalidate every session without saying why.
 #
 # restart.sh has always required it. deploy-conf.sh reads it from `pass`, so the
-# conf-driven path is unaffected.
-if [ -z "$SECRET_KEY" ]; then
+# conf-driven path is unaffected. A sqlite stack gets one only when its conf
+# names one: such a server may sign nothing at all (it checks another
+# service's tokens, or none).
+if [ -z "$SECRET_KEY" ] && [ "$DATABASE_KIND" = postgres ]; then
     echo "ERROR: --secret-key (or DEPLOY_SECRET_KEY) is required." >&2
     echo "       It signs JWTs, so it must persist across deploys — a fresh key" >&2
     echo "       invalidates every existing session." >&2
@@ -438,6 +469,7 @@ SERVER_CONTAINER_NAME=$SERVER_CONTAINER_NAME
 ENVIRONMENT=$ENVIRONMENT
 REPO_BRANCH=$REPO_BRANCH
 ALLOWED_WEBSITES=$ALLOWED_WEBSITES
+DATABASE_KIND=$DATABASE_KIND
 EOF
 chmod 600 "$DEPLOY_CONFIG"
 
@@ -465,7 +497,7 @@ export BOOTSTRAP_PASSWORD
 # a mounted secret now, so it is no longer available to compose as a variable.
 # The whole URL is mounted as one secret, which the application reads straight
 # from the secrets dir with no code change.
-DATABASE_URL="postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}"
+DATABASE_URL="$(database_url_for "$DATABASE_KIND")"
 export DATABASE_URL
 export DATA_DIR
 export SERVER_PORT
@@ -480,7 +512,14 @@ export REPO_BRANCH
 # (exported by deploy-conf.sh and inherited here); we only emit a names-only
 # compose override so compose forwards them into the container. No secret
 # value is written to disk.
-COMPOSE_FILES=(-f docker-compose.yml)
+# The database, and the secrets this deployment has, come from the generated
+# core file (lib_compose.sh).
+HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
+HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
+export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD
+CORE_FILE="$DATA_DIR/docker-compose.core.yml"
+write_core_override "$CORE_FILE"
+COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
 write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES"
 if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
@@ -557,7 +596,9 @@ export DEPLOY_ID
 docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" build
 
 echo "==> Stopping existing containers for $COMPOSE_PROJECT_NAME..."
-docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" down 2>/dev/null || true
+# --remove-orphans also stops what an earlier deploy of a different shape left:
+# a database or a process this one no longer has.
+docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" down --remove-orphans 2>/dev/null || true
 
 if [ "$RESET_DB" = true ]; then
     echo "==> Removing database data (--reset)..."
@@ -577,6 +618,9 @@ wait_for_healthy() {
     local elapsed=0
 
     local db_container="$DB_CONTAINER_NAME"
+    # A sqlite stack has no database container to wait for.
+    local want_db=true
+    [ "$DATABASE_KIND" = postgres ] || want_db=false
     local server_container="$SERVER_CONTAINER_NAME"
 
     echo "==> Waiting for services to become healthy (timeout: ${timeout}s)..."
@@ -602,7 +646,8 @@ wait_for_healthy() {
 
         printf "\r  [%3ds] db: %-10s | server: %-10s" "$elapsed" "$db_health" "$server_health"
 
-        if [ "$db_health" = "healthy" ] && [ "$server_health" = "healthy" ]; then
+        [ "$want_db" = true ] || db_health="none"
+        if { [ "$want_db" = false ] || [ "$db_health" = "healthy" ]; } && [ "$server_health" = "healthy" ]; then
             local end_time=$(date +%s)
             local total_time=$((end_time - start_time))
             echo ""

@@ -64,20 +64,28 @@ _pp() {  # _pp <conf-var> <legacy-suffix>
     if [ -n "$v" ]; then printf '%s' "$v"
     else printf '%s/%s' "${PASS_PREFIX:-$PROJECT}" "$2"; fi
 }
-BOOTSTRAP_PASSWORD_PASS="$(_pp "${ENV}_BOOTSTRAP_PASSWORD_PASS" "${ENV}/bootstrap-password")"
-POSTGRES_PASSWORD_PASS="$(_pp "${ENV}_POSTGRES_PASSWORD_PASS" "${ENV}/postgres-password")"
-SECRET_KEY_PASS="$(_pp "${ENV}_SECRET_KEY_PASS" "${ENV}/secret-key")"
+# As in deploy-conf.sh: a sqlite deployment has no database password and
+# names the other two only if its server uses them.
+DATABASE_KIND="${DATABASE_KIND:-postgres}"
+if [ "$DATABASE_KIND" = postgres ]; then
+    BOOTSTRAP_PASSWORD_PASS="$(_pp "${ENV}_BOOTSTRAP_PASSWORD_PASS" "${ENV}/bootstrap-password")"
+    POSTGRES_PASSWORD_PASS="$(_pp "${ENV}_POSTGRES_PASSWORD_PASS" "${ENV}/postgres-password")"
+    SECRET_KEY_PASS="$(_pp "${ENV}_SECRET_KEY_PASS" "${ENV}/secret-key")"
+else
+    _v="${ENV}_BOOTSTRAP_PASSWORD_PASS"; BOOTSTRAP_PASSWORD_PASS="${!_v:-}"
+    POSTGRES_PASSWORD_PASS=""
+    _v="${ENV}_SECRET_KEY_PASS"; SECRET_KEY_PASS="${!_v:-}"
+fi
 
 if ! command -v pass &> /dev/null; then
     echo "ERROR: 'pass' (password manager) is not installed."
     exit 1
 fi
 
-KEYS=(
-    "$BOOTSTRAP_PASSWORD_PASS"
-    "$POSTGRES_PASSWORD_PASS"
-    "$SECRET_KEY_PASS"
-)
+KEYS=()
+for _k in "$BOOTSTRAP_PASSWORD_PASS" "$POSTGRES_PASSWORD_PASS" "$SECRET_KEY_PASS"; do
+    [ -n "$_k" ] && KEYS+=("$_k")
+done
 
 MISSING=()
 for key in "${KEYS[@]}"; do
@@ -94,9 +102,10 @@ if [ ${#MISSING[@]} -gt 0 ]; then
     exit 1
 fi
 
-BOOTSTRAP_PASSWORD=$(pass show "$BOOTSTRAP_PASSWORD_PASS")
-POSTGRES_PASSWORD=$(pass show "$POSTGRES_PASSWORD_PASS")
-SECRET_KEY=$(pass show "$SECRET_KEY_PASS")
+BOOTSTRAP_PASSWORD=""; POSTGRES_PASSWORD=""; SECRET_KEY=""
+[ -n "$BOOTSTRAP_PASSWORD_PASS" ] && BOOTSTRAP_PASSWORD=$(pass show "$BOOTSTRAP_PASSWORD_PASS")
+[ -n "$POSTGRES_PASSWORD_PASS" ] && POSTGRES_PASSWORD=$(pass show "$POSTGRES_PASSWORD_PASS")
+[ -n "$SECRET_KEY_PASS" ] && SECRET_KEY=$(pass show "$SECRET_KEY_PASS")
 
 # Re-resolve the optional generic extra-env (same as deploy-conf.sh) so the
 # values are in this process env and survive the restart; only names forwarded.
@@ -115,9 +124,9 @@ STACK_NAME=""
 [ -n "${STACK_PREFIX:-}" ] && STACK_NAME="${STACK_PREFIX}_${PROJECT}_${ENV}"
 
 # Secrets go to restart.sh in its environment, never on its command line (#25).
-export DEPLOY_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD"
-export DEPLOY_POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
-export DEPLOY_SECRET_KEY="$SECRET_KEY"
+[ -n "$BOOTSTRAP_PASSWORD" ] && export DEPLOY_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD"
+[ -n "$POSTGRES_PASSWORD" ] && export DEPLOY_POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+[ -n "$SECRET_KEY" ] && export DEPLOY_SECRET_KEY="$SECRET_KEY"
 
 ARGS=(
     --project "$PROJECT"

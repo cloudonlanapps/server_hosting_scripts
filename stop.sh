@@ -132,7 +132,10 @@ export COMPOSE_PROJECT_NAME
 export CORS_ALLOWED_ORIGINS=''
 export ENVIRONMENT='production'
 
-docker compose -p "$COMPOSE_PROJECT_NAME" down 2>/dev/null || true
+# --remove-orphans: docker-compose.yml holds only the server, and the database
+# and any other processes come from a file generated per deployment. Without
+# it, `down` would stop the server and leave the rest running.
+docker compose -p "$COMPOSE_PROJECT_NAME" down --remove-orphans 2>/dev/null || true
 
 echo "==> Containers stopped"
 echo ""

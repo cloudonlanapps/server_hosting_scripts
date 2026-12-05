@@ -117,9 +117,19 @@ _pp() {  # _pp <conf-var> <legacy-suffix>
     if [ -n "$v" ]; then printf '%s' "$v"
     else printf '%s/%s' "${PASS_PREFIX:-$PROJECT}" "$2"; fi
 }
-BOOTSTRAP_PASSWORD_PASS="$(_pp "${ENV}_BOOTSTRAP_PASSWORD_PASS" "${ENV}/bootstrap-password")"
-POSTGRES_PASSWORD_PASS="$(_pp "${ENV}_POSTGRES_PASSWORD_PASS" "${ENV}/postgres-password")"
-SECRET_KEY_PASS="$(_pp "${ENV}_SECRET_KEY_PASS" "${ENV}/secret-key")"
+# A sqlite deployment (DATABASE_KIND, written by setup-conf.sh) has no
+# database password, and names the other two only if its server uses them.
+# Nothing is derived from PASS_PREFIX for it: that older form predates it.
+DATABASE_KIND="${DATABASE_KIND:-postgres}"
+if [ "$DATABASE_KIND" = postgres ]; then
+    BOOTSTRAP_PASSWORD_PASS="$(_pp "${ENV}_BOOTSTRAP_PASSWORD_PASS" "${ENV}/bootstrap-password")"
+    POSTGRES_PASSWORD_PASS="$(_pp "${ENV}_POSTGRES_PASSWORD_PASS" "${ENV}/postgres-password")"
+    SECRET_KEY_PASS="$(_pp "${ENV}_SECRET_KEY_PASS" "${ENV}/secret-key")"
+else
+    _v="${ENV}_BOOTSTRAP_PASSWORD_PASS"; BOOTSTRAP_PASSWORD_PASS="${!_v:-}"
+    POSTGRES_PASSWORD_PASS=""
+    _v="${ENV}_SECRET_KEY_PASS"; SECRET_KEY_PASS="${!_v:-}"
+fi
 # The GitHub token is needed only to clone a private repository. A conf the
 # installer wrote (it carries CONF_SCHEMA_VERSION) names it per environment or
 # not at all: no name means the repository is public and the build clones it
@@ -144,11 +154,10 @@ fi
 # Required pass keys
 SHARED_KEYS=()
 [ -n "$GITHUB_TOKEN_PASS" ] && SHARED_KEYS+=("$GITHUB_TOKEN_PASS")
-ENV_KEYS=(
-    "$BOOTSTRAP_PASSWORD_PASS"
-    "$POSTGRES_PASSWORD_PASS"
-    "$SECRET_KEY_PASS"
-)
+ENV_KEYS=()
+for _k in "$BOOTSTRAP_PASSWORD_PASS" "$POSTGRES_PASSWORD_PASS" "$SECRET_KEY_PASS"; do
+    [ -n "$_k" ] && ENV_KEYS+=("$_k")
+done
 ALL_KEYS=("${SHARED_KEYS[@]}" "${ENV_KEYS[@]}")
 
 # Pre-check all keys exist
@@ -175,9 +184,10 @@ fi
 # Retrieve secrets
 GITHUB_TOKEN=""
 [ -n "$GITHUB_TOKEN_PASS" ] && GITHUB_TOKEN=$(pass show "$GITHUB_TOKEN_PASS")
-BOOTSTRAP_PASSWORD=$(pass show "$BOOTSTRAP_PASSWORD_PASS")
-POSTGRES_PASSWORD=$(pass show "$POSTGRES_PASSWORD_PASS")
-SECRET_KEY=$(pass show "$SECRET_KEY_PASS")
+BOOTSTRAP_PASSWORD=""; POSTGRES_PASSWORD=""; SECRET_KEY=""
+[ -n "$BOOTSTRAP_PASSWORD_PASS" ] && BOOTSTRAP_PASSWORD=$(pass show "$BOOTSTRAP_PASSWORD_PASS")
+[ -n "$POSTGRES_PASSWORD_PASS" ] && POSTGRES_PASSWORD=$(pass show "$POSTGRES_PASSWORD_PASS")
+[ -n "$SECRET_KEY_PASS" ] && SECRET_KEY=$(pass show "$SECRET_KEY_PASS")
 
 # Optional generic extra-env passthrough: the conf may define
 #   <env>_EXTRA_ENV=( "NAME=literal" "NAME=@pass/key" ... )
@@ -200,9 +210,9 @@ STACK_NAME=""
 
 # Secrets go to deploy.sh in its environment, never on its command line, which
 # every local user can read (#25).
-export DEPLOY_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD"
-export DEPLOY_POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
-export DEPLOY_SECRET_KEY="$SECRET_KEY"
+[ -n "$BOOTSTRAP_PASSWORD" ] && export DEPLOY_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD"
+[ -n "$POSTGRES_PASSWORD" ] && export DEPLOY_POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+[ -n "$SECRET_KEY" ] && export DEPLOY_SECRET_KEY="$SECRET_KEY"
 [ -n "$GITHUB_TOKEN" ] && export DEPLOY_GITHUB_TOKEN="$GITHUB_TOKEN"
 
 ARGS=(
@@ -215,6 +225,7 @@ ARGS=(
 # distinction already, to validate the store.
 [ ${#EXTRA_PLAIN_NAMES[@]} -gt 0 ] && ARGS+=(--extra-env-names "${EXTRA_PLAIN_NAMES[*]}")
 [ ${#EXTRA_SECRET_NAMES[@]} -gt 0 ] && ARGS+=(--extra-secret-env-names "${EXTRA_SECRET_NAMES[*]}")
+[ "$DATABASE_KIND" != postgres ] && ARGS+=(--database "$DATABASE_KIND")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
 [ -n "$PORT" ] && ARGS+=(--port "$PORT")

@@ -216,6 +216,18 @@ or a command line. `github_token` is the older name and still read; set one, not
 both. `git_url` must be `https://` (or `http://`): the image is built by cloning
 over http.
 
+**`[server]`** — how the server runs. Its keys are the ones
+[native_deploy](https://github.com/cloudonlanapps/native_deploy) reads from a
+section of the same name, so one service is described the same way to both.
+
+- `database = postgres | sqlite` (default `postgres`). sqlite: no database
+  container and no `postgres_password`; the server's data directory is mounted
+  whole at `/data` (`DATA_DIR=/data`) and `DATABASE_URL` is
+  `sqlite:////data/db/server.db`. `secret_key` and `bootstrap_password` are
+  needed only if the server signs tokens or seeds an admin; name them in
+  `[env.<env>]` if it does. `just reset` and `just restore-backup` handle
+  postgres only, and refuse a sqlite deployment.
+
 ## Commands once deployed
 
 Run `just` from the deployment directory. `<env>` is any name in `ENVS`.

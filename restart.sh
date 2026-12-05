@@ -60,6 +60,8 @@ EXTRA_SECRET_ENV_NAMES=""
 
 # shellcheck source=lib_extra_env.sh
 source "./lib_extra_env.sh"
+# shellcheck source=lib_compose.sh
+source "./lib_compose.sh"
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -140,9 +142,10 @@ done
 
 unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY
 
-# Validate required arguments
-if [ -z "$PROJECT_NAME" ] || [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ] || [ -z "$SECRET_KEY" ]; then
-    echo "ERROR: --project, --bootstrap-password, --postgres-password, and --secret-key are required"
+# Validate required arguments. The secrets a stack needs depend on its
+# database, which .deploy.env records, so they are checked once it is loaded.
+if [ -z "$PROJECT_NAME" ]; then
+    echo "ERROR: --project is required"
     show_usage
     exit 1
 fi
@@ -180,6 +183,14 @@ fi
 echo "==> Loading deployment config from $DEPLOY_CONFIG..."
 source "$DEPLOY_CONFIG"
 
+# Stacks deployed before the database became a choice are postgres.
+DATABASE_KIND="${DATABASE_KIND:-postgres}"
+if [ "$DATABASE_KIND" = postgres ] && { [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ] || [ -z "$SECRET_KEY" ]; }; then
+    echo "ERROR: --bootstrap-password, --postgres-password, and --secret-key are required"
+    show_usage
+    exit 1
+fi
+
 # Build CORS origins from saved ALLOWED_WEBSITES
 if [ "$DEV_MODE" = true ]; then
     CORS_ALLOWED_ORIGINS="*"
@@ -211,7 +222,7 @@ export SECRET_KEY
 export BOOTSTRAP_PASSWORD
 # Assembled here for the same reason as in deploy.sh: the password is a mounted
 # secret now, so compose can no longer interpolate it into the URL.
-DATABASE_URL="postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}"
+DATABASE_URL="$(database_url_for "$DATABASE_KIND")"
 export DATABASE_URL
 export DATA_DIR
 export SERVER_PORT
@@ -226,7 +237,12 @@ export ENVIRONMENT
 
 # Generic extra-env passthrough (values already exported by restart-conf.sh and
 # inherited here). Emit the names-only override so compose forwards them.
-COMPOSE_FILES=(-f docker-compose.yml)
+HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
+HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
+export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD
+CORE_FILE="$DATA_DIR/docker-compose.core.yml"
+write_core_override "$CORE_FILE"
+COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
 write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES"
 [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
@@ -246,6 +262,8 @@ wait_for_healthy() {
     local elapsed=0
 
     local db_container="$DB_CONTAINER_NAME"
+    local want_db=true
+    [ "$DATABASE_KIND" = postgres ] || want_db=false
     local server_container="$SERVER_CONTAINER_NAME"
 
     echo "==> Waiting for services to become healthy (timeout: ${timeout}s)..."
@@ -271,7 +289,8 @@ wait_for_healthy() {
 
         printf "\r  [%3ds] db: %-10s | server: %-10s" "$elapsed" "$db_health" "$server_health"
 
-        if [ "$db_health" = "healthy" ] && [ "$server_health" = "healthy" ]; then
+        [ "$want_db" = true ] || db_health="none"
+        if { [ "$want_db" = false ] || [ "$db_health" = "healthy" ]; } && [ "$server_health" = "healthy" ]; then
             local end_time=$(date +%s)
             local total_time=$((end_time - start_time))
             echo ""

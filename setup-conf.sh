@@ -111,6 +111,7 @@ DEFAULT_ENVS="dev"
 #   [env.<name>]        branch / port / websites for one environment
 #   [server_env]        env passthrough for every environment
 #   [server_env.<name>] env passthrough for one environment only
+#   [server]            how the server runs: database = postgres|sqlite
 #
 # A leading @ means "read from pass" — which the deploy tooling already treats
 # as the signal to mount the value as a secret file rather than an environment
@@ -193,7 +194,7 @@ parse_product_conf "$DEFAULTS_FILE"
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|email_service|server_env) return 0 ;;
+        product|tooling|nginx|email_service|server_env|server) return 0 ;;
         env.*|email_service.*|server_env.*)
             local e
             for e in "${KNOWN_ENVS[@]}"; do [ "${1#*.}" = "$e" ] && return 0; done
@@ -204,7 +205,7 @@ known_section() {
 for _s in "${!PC_KEYS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "       Known: [product] [tooling] [nginx] [server] [env.<env>] [email_service] [email_service.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
         exit 1; }
 done
@@ -220,6 +221,21 @@ for k in ${PC_KEYS[nginx]:-}; do
         *) echo "ERROR: $DEFAULTS_FILE: [nginx] $k is not a known nginx setting (${NGINX_KEYS# })" >&2; exit 1 ;;
     esac
 done
+
+# [server] says how the server runs. Its keys are the ones native_deploy reads
+# from a conf of the same name, so a service is described the same way to both.
+SERVER_KEYS=" database "
+for k in ${PC_KEYS[server]:-}; do
+    case "$SERVER_KEYS" in
+        *" $k "*) ;;
+        *) echo "ERROR: $DEFAULTS_FILE: [server] $k is not a known setting (${SERVER_KEYS# })" >&2; exit 1 ;;
+    esac
+done
+DATABASE_KIND="$(pc server database postgres)"
+case "$DATABASE_KIND" in
+    postgres|sqlite) ;;
+    *) echo "ERROR: $DEFAULTS_FILE: [server] database must be postgres or sqlite, not '$DATABASE_KIND'" >&2; exit 1 ;;
+esac
 
 PRODUCT_PROJECT="$(pc product project)"
 PRODUCT_GIT_URL="$(pc product git_url)"
@@ -248,6 +264,9 @@ for e in "${KNOWN_ENVS[@]}"; do
         [ -n "${PC[env.$e.ref]+x}" ] && { echo "ERROR: [env.$e] uses 'ref'; only dev may be pinned to a tag or commit. Use 'branch'." >&2; exit 1; }
     fi
     [ -n "${PC[env.$e.port]+x}" ]   || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] port" >&2; exit 1; }
+    if [ "$DATABASE_KIND" != postgres ] && [ -n "${PC[env.$e.postgres_password]+x}" ]; then
+        echo "ERROR: $DEFAULTS_FILE: [env.$e] postgres_password, but [server] database is $DATABASE_KIND" >&2; exit 1
+    fi
     if [ -n "${PC[env.$e.git_token]:-}" ] && [ -n "${PC[env.$e.github_token]:-}" ]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] sets both git_token and github_token; keep git_token" >&2; exit 1
     fi
@@ -426,6 +445,8 @@ render_conf() {
     echo "GIT_URL=\"$PRODUCT_GIT_URL\""
 
     [ -n "${PRODUCT_STACK_PREFIX:-}" ] && echo "STACK_PREFIX=\"$PRODUCT_STACK_PREFIX\""
+    # Only when it is not the default, so a postgres product's conf is unchanged.
+    [ "$DATABASE_KIND" != postgres ] && echo "DATABASE_KIND=\"$DATABASE_KIND\""
     # nginx caps the whole request, which is the file plus its multipart
     # envelope, so it sits a little above the file limit the server enforces.
     # Equal numbers would 413 an upload of exactly the permitted size.
@@ -449,9 +470,17 @@ render_conf() {
         # environment reached by plain http on an IP gets no nginx at all.
         _api_domain="$(api_domain_of "$(pc "env.$e" server_base_url '')")"
         [ -n "$_api_domain" ] && echo "${e}_API_DOMAIN=\"$_api_domain\""
-        echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" bootstrap_password)")\""
-        echo "${e}_POSTGRES_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" postgres_password)")\""
-        echo "${e}_SECRET_KEY_PASS=\"$(pass_of "$(pc "env.$e" secret_key)")\""
+        if [ "$DATABASE_KIND" = postgres ]; then
+            echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" bootstrap_password)")\""
+            echo "${e}_POSTGRES_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" postgres_password)")\""
+            echo "${e}_SECRET_KEY_PASS=\"$(pass_of "$(pc "env.$e" secret_key)")\""
+        else
+            # No database password, and the other two only for a server that
+            # seeds an admin or signs tokens.
+            _bp="$(pc "env.$e" bootstrap_password '')"; _sk="$(pc "env.$e" secret_key '')"
+            [ -n "$_bp" ] && echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$_bp")\""
+            [ -n "$_sk" ] && echo "${e}_SECRET_KEY_PASS=\"$(pass_of "$_sk")\""
+        fi
         # Only a private repository needs a token; a public one is cloned
         # anonymously, so an environment may name none.
         _tok="$(env_token "$e")"
