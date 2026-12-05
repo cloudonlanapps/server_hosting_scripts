@@ -157,13 +157,22 @@ env_ref() {
 # for itself; anything else in a section is passed to the server, upper-cased,
 # because that is what an environment variable looks like — a translation the
 # config should not have to carry.
-INSTALLER_KEYS=" company_id project git_url github_token branch ref port websites bootstrap_password postgres_password secret_key "
+INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key "
 is_server_key() { case "$INSTALLER_KEYS" in *" $1 "*) return 1 ;; *) return 0 ;; esac; }
 env_name() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
 # The bare pass path behind an @value, for the secrets this tooling reads
 # itself rather than passing to the server.
 pass_of() { printf '%s' "${1#@}"; }
+
+# env_token <env> — the pass entry of the token that clones this environment's
+# repository, or nothing for a public one. `git_token` is the name for any
+# host; `github_token` is the older one and still read.
+# Setting both is refused up front, with the other per-environment checks.
+env_token() {
+    local g="${PC[env.$1.git_token]:-}" h="${PC[env.$1.github_token]:-}"
+    printf '%s' "${g:-$h}"
+}
 
 # pc <section> <key> [default] — a missing key with no default is fatal, by name.
 pc() {
@@ -216,6 +225,13 @@ PRODUCT_PROJECT="$(pc product project)"
 PRODUCT_GIT_URL="$(pc product git_url)"
 PRODUCT_STACK_PREFIX="$(pc product company_id '')"
 
+# The image is built by cloning over http(s), with the token handed to git by
+# an askpass helper. An ssh URL would need a key inside the build.
+case "$PRODUCT_GIT_URL" in
+    https://*|http://*) ;;
+    *) echo "ERROR: $DEFAULTS_FILE: [product] git_url must be an https:// (or http://) URL, got: $PRODUCT_GIT_URL" >&2; exit 1 ;;
+esac
+
 # Derived, not declared: repeating them in every product config would be two
 # more values to get wrong for no decision gained.
 PRODUCT_CONF_NAME="host_${PRODUCT_PROJECT}_server.conf"
@@ -232,6 +248,9 @@ for e in "${KNOWN_ENVS[@]}"; do
         [ -n "${PC[env.$e.ref]+x}" ] && { echo "ERROR: [env.$e] uses 'ref'; only dev may be pinned to a tag or commit. Use 'branch'." >&2; exit 1; }
     fi
     [ -n "${PC[env.$e.port]+x}" ]   || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] port" >&2; exit 1; }
+    if [ -n "${PC[env.$e.git_token]:-}" ] && [ -n "${PC[env.$e.github_token]:-}" ]; then
+        echo "ERROR: $DEFAULTS_FILE: [env.$e] sets both git_token and github_token; keep git_token" >&2; exit 1
+    fi
 done
 
 CONF="$DIR/$PRODUCT_CONF_NAME"
@@ -255,21 +274,28 @@ ask() {  # ask VAR "Prompt" — the current value of VAR is the default
 # needed" would reproduce exactly the silence this mechanism exists to remove,
 # so it is fatal.
 fetch_server_version() {  # <git-url> <ref> <token-pass-path>
-    local url="$1" ref="${2:-main}" owner_repo token api out
-    owner_repo="$(printf '%s' "$url" | sed -E 's#^https?://github\.com/##; s#\.git$##')"
-    case "$owner_repo" in
-        */*) ;;
-        *) echo "ERROR: cannot read owner/repo from GIT_URL: $url" >&2; return 1 ;;
-    esac
-    api="https://api.github.com/repos/${owner_repo}/contents/VERSION?ref=${ref}"
-    token=""
-    [ -n "$3" ] && token="$(pass show "$(pass_of "$3")" 2>/dev/null | head -1 || true)"
-    if [ -n "$token" ]; then
-        out="$(curl -fsSL -H "Authorization: Bearer $token" \
-                    -H "Accept: application/vnd.github.raw" "$api" 2>/dev/null || true)"
-    else
-        out="$(curl -fsSL -H "Accept: application/vnd.github.raw" "$api" 2>/dev/null || true)"
+    local url="$1" ref="${2:-main}" tokpass="${3:-}" work token="" err out
+    work="$(mktemp -d)"
+    # Any git host: a shallow fetch of the one ref, then VERSION read from it.
+    # The token reaches git through GIT_ASKPASS, never a command line or a URL
+    # that git might print or store.
+    if [ -n "$tokpass" ]; then
+        if ! token="$(pass show "$(pass_of "$tokpass")" | head -1)" || [ -z "$token" ]; then
+            echo "ERROR: could not read the git token from pass: $(pass_of "$tokpass")" >&2
+            rm -rf "$work"; return 1
+        fi
+        printf '#!/bin/sh\ncase "$1" in Username*) echo git ;; *) printf "%%s\\n" "$SHS_GIT_TOKEN" ;; esac\n' > "$work/askpass"
+        chmod 700 "$work/askpass"
     fi
+    if ! err="$(git init -q "$work/repo" 2>&1 && cd "$work/repo" \
+            && { [ -z "$token" ] || export SHS_GIT_TOKEN="$token" GIT_ASKPASS="$work/askpass"; } \
+            && GIT_TERMINAL_PROMPT=0 git fetch -q --depth 1 "$url" "$ref" 2>&1)"; then
+        echo "$err" | sed 's/^/    git: /' >&2
+        rm -rf "$work"; return 1
+    fi
+    out="$(git -C "$work/repo" show FETCH_HEAD:VERSION 2>&1)" || {
+        echo "    git: $out" >&2; rm -rf "$work"; return 1; }
+    rm -rf "$work"
     out="$(printf '%s' "$out" | tr -d '[:space:]')"
     [ -n "$out" ] || return 1
     printf '%s' "$out"
@@ -428,7 +454,7 @@ render_conf() {
         echo "${e}_SECRET_KEY_PASS=\"$(pass_of "$(pc "env.$e" secret_key)")\""
         # Only a private repository needs a token; a public one is cloned
         # anonymously, so an environment may name none.
-        _tok="$(pc "env.$e" github_token '')"
+        _tok="$(env_token "$e")"
         [ -n "$_tok" ] && echo "${e}_GITHUB_TOKEN_PASS=\"$(pass_of "$_tok")\""
         echo
     done
@@ -496,12 +522,17 @@ echo "==> Reading the server's config-schema version"
 TARGET_VERSION=""
 for e in "${CHOSEN[@]}"; do
     _ref="$(env_ref "$e")"
-    _v="$(fetch_server_version "$PRODUCT_GIT_URL" "$_ref" "$(pc "env.$e" github_token '')")" || {
+    _v="$(fetch_server_version "$PRODUCT_GIT_URL" "$_ref" "$(env_token "$e")")" || {
         echo "ERROR: could not read VERSION from $PRODUCT_GIT_URL at '$_ref' (${ENV_LABEL[$e]:-$e})" >&2
         echo "       The version decides whether this run must ask you about new" >&2
         echo "       settings, so a failed read is not something to guess past." >&2
-        echo "       Check network access, and that $(pass_of "$(pc "env.$e" github_token '(no token named)')")" >&2
-        echo "       is present and still valid for a private repo." >&2
+        if [ -n "$(env_token "$e")" ]; then
+            echo "       Check network access, and that $(pass_of "$(env_token "$e")")" >&2
+            echo "       is present and still valid for this repository." >&2
+        else
+            echo "       Check network access. No git_token is named for $e, so the" >&2
+            echo "       repository is read anonymously; a private one needs one." >&2
+        fi
         exit 1
     }
     echo "    ${ENV_LABEL[$e]:-$e} @ $_ref -> $_v"

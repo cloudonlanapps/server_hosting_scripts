@@ -209,6 +209,13 @@ api_key           = @myproduct/api-key
 log_level = debug
 ```
 
+**`git_token`** (in `[env.<env>]`) — the pass entry of the token that clones a
+private repository, on any git host: `VERSION` is read with a shallow
+`git fetch`, and the token reaches git through an askpass helper, never a URL
+or a command line. `github_token` is the older name and still read; set one, not
+both. `git_url` must be `https://` (or `http://`): the image is built by cloning
+over http.
+
 ## Commands once deployed
 
 Run `just` from the deployment directory. `<env>` is any name in `ENVS`.
