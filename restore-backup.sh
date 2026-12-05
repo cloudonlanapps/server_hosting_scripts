@@ -51,6 +51,15 @@ shift
 
 # shellcheck disable=SC1090
 source "$CONF_FILE"
+
+# Both work on the postgres container (a dump, a TRUNCATE). A sqlite
+# deployment keeps its database as a file in its data directory, which this
+# script does not yet handle: refuse rather than fail half-way.
+if [ "${DATABASE_KIND:-postgres}" != postgres ]; then
+    echo "ERROR: $PROJECT keeps its database in sqlite; restore handles postgres only." >&2
+    echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
+    exit 1
+fi
 : "${PROJECT:?PROJECT missing from $CONF_FILE}"
 
 CONF_DIR="$(cd "$(dirname "$CONF_FILE")" && pwd)"

@@ -59,10 +59,15 @@ read_secret() {
     fi
 }
 
+# postgres (the default) or sqlite, set by the deploy. A sqlite server keeps
+# its database in its own data directory, so there is nothing to wait for and
+# no database password.
+DATABASE_KIND="${DATABASE_KIND:-postgres}"
+
 POSTGRES_PASSWORD="$(read_secret postgres_password)"
 BOOTSTRAP_PASSWORD="$(read_secret bootstrap_password)"
 
-if [ -z "$POSTGRES_PASSWORD" ]; then
+if [ "$DATABASE_KIND" = postgres ] && [ -z "$POSTGRES_PASSWORD" ]; then
     echo "ERROR: no postgres password: /run/secrets/postgres_password is absent and POSTGRES_PASSWORD is unset"
     exit 1
 fi
@@ -71,21 +76,26 @@ if [ -z "$BOOTSTRAP_PASSWORD" ]; then
     exit 1
 fi
 
-echo "==> Waiting for PostgreSQL to be ready..."
+if [ "$DATABASE_KIND" = postgres ]; then
+    echo "==> Waiting for PostgreSQL to be ready..."
 
-# Wait for PostgreSQL to accept connections
-until pg_isready -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" > /dev/null 2>&1; do
-    echo "    Waiting for database..."
-    sleep 2
-done
+    # Wait for PostgreSQL to accept connections
+    until pg_isready -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" > /dev/null 2>&1; do
+        echo "    Waiting for database..."
+        sleep 2
+    done
 
-# Additional wait for database to be fully ready
-until PGPASSWORD="$POSTGRES_PASSWORD" psql -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" > /dev/null 2>&1; do
-    echo "    Database accepting connections, waiting for readiness..."
-    sleep 1
-done
+    # Additional wait for database to be fully ready
+    until PGPASSWORD="$POSTGRES_PASSWORD" psql -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1" > /dev/null 2>&1; do
+        echo "    Database accepting connections, waiting for readiness..."
+        sleep 1
+    done
 
-echo "    PostgreSQL is ready."
+    echo "    PostgreSQL is ready."
+else
+    mkdir -p /data/db
+    echo "==> Database: sqlite, in /data/db"
+fi
 
 # --frozen --no-dev matches how the image was built (uv sync --frozen --no-dev).
 # Without them `uv run` re-resolves the project on every start and installs the

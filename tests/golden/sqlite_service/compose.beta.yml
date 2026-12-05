@@ -1,0 +1,78 @@
+name: keeper-beta_release
+services:
+  server:
+    build:
+      context: @SCRIPTS@
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: server_hosting_base:148c77930778
+        DEPLOY_ID: ""
+        GIT_URL: https://git.example.org/acme/keeper_server.git
+        REPO_BRANCH: beta_release
+        UV_OFFLINE: ""
+      secrets:
+        - source: gh_token
+    container_name: keeper-beta_release-server
+    environment:
+      CORS_ALLOWED_ORIGINS: https://beta-keeper.example.org
+      DATA_DIR: /data
+      DATABASE_KIND: sqlite
+      ENVIRONMENT: production
+      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
+      PACKAGE_NAME: ""
+      PROJECT_NAME: keeper
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8000
+        published: "9022"
+        protocol: tcp
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: bootstrap_password
+        target: /run/secrets/bootstrap_password
+    volumes:
+      - type: bind
+        source: @WORK@/sqlite_service/home/.local/share/server_keeper_beta_release/uploads
+        target: /data/uploads
+        bind:
+          create_host_path: true
+      - type: bind
+        source: @WORK@/sqlite_service/home/.local/share/server_keeper_beta_release/static
+        target: /data/static
+        bind:
+          create_host_path: true
+      - type: bind
+        source: @WORK@/sqlite_service/home/.local/share/server_keeper_beta_release
+        target: /data
+        bind:
+          create_host_path: true
+networks:
+  default:
+    name: keeper-beta_release_default
+secrets:
+  bootstrap_password:
+    name: keeper-beta_release_bootstrap_password
+    environment: BOOTSTRAP_PASSWORD
+  database_url:
+    name: keeper-beta_release_database_url
+    environment: DATABASE_URL
+  gh_token:
+    name: keeper-beta_release_gh_token
+    environment: GITHUB_TOKEN
