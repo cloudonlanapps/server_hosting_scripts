@@ -316,27 +316,25 @@ ask() {  # ask VAR "Prompt" — the current value of VAR is the default
 # Fetched, never assumed. A failed fetch that fell through to "no upgrade
 # needed" would reproduce exactly the silence this mechanism exists to remove,
 # so it is fatal.
+# shellcheck source=lib_git.sh
+source "$SCRIPT_DIR/lib_git.sh"
+
 fetch_server_version() {  # <git-url> <ref> <token-pass-path>
     local url="$1" ref="${2:-main}" tokpass="${3:-}" work token="" err out
-    work="$(mktemp -d)"
     # Any git host: a shallow fetch of the one ref, then VERSION read from it.
-    # The token reaches git through GIT_ASKPASS, never a command line or a URL
-    # that git might print or store.
     if [ -n "$tokpass" ]; then
         if ! token="$(pass show "$(pass_of "$tokpass")" | head -1)" || [ -z "$token" ]; then
             echo "ERROR: could not read the git token from pass: $(pass_of "$tokpass")" >&2
-            rm -rf "$work"; return 1
+            return 1
         fi
-        printf '#!/bin/sh\ncase "$1" in Username*) echo git ;; *) printf "%%s\\n" "$SHS_GIT_TOKEN" ;; esac\n' > "$work/askpass"
-        chmod 700 "$work/askpass"
     fi
-    if ! err="$(git init -q "$work/repo" 2>&1 && cd "$work/repo" \
-            && { [ -z "$token" ] || export SHS_GIT_TOKEN="$token" GIT_ASKPASS="$work/askpass"; } \
-            && GIT_TERMINAL_PROMPT=0 git fetch -q --depth 1 "$url" "$ref" 2>&1)"; then
+    work="$(mktemp -d)"
+    if ! err="$(git init -q "$work" 2>&1 \
+            && git_token_run "$token" git -C "$work" fetch -q --depth 1 "$url" "$ref" 2>&1)"; then
         echo "$err" | sed 's/^/    git: /' >&2
         rm -rf "$work"; return 1
     fi
-    out="$(git -C "$work/repo" show FETCH_HEAD:VERSION 2>&1)" || {
+    out="$(git -C "$work" show FETCH_HEAD:VERSION 2>&1)" || {
         echo "    git: $out" >&2; rm -rf "$work"; return 1; }
     rm -rf "$work"
     out="$(printf '%s' "$out" | tr -d '[:space:]')"
