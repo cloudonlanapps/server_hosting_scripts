@@ -16,7 +16,7 @@ WORKDIR /app
 # This stands in for --no-cache, which would also empty the uv cache mount.
 ARG DEPLOY_ID=
 
-# Clone source from GitHub using HTTPS.
+# Clone the source over http(s), from any git host.
 #
 # For private repos the token arrives as a BuildKit secret mounted at
 # /run/secrets/gh_token, not as a build arg. A build arg is substituted into
@@ -42,10 +42,11 @@ RUN --mount=type=secret,id=gh_token \
     fi; \
     REPO_REF="${REPO_BRANCH:-main}"; \
     CLONE_URL="$GIT_URL"; \
+    export GIT_TERMINAL_PROMPT=0; \
     if [ -s /run/secrets/gh_token ]; then \
-        GH_TOKEN="$(cat /run/secrets/gh_token)"; \
-        CLONE_URL="https://${GH_TOKEN}@${GIT_URL#https://}"; \
-        unset GH_TOKEN; \
+        printf '#!/bin/sh\ncase "$1" in Username*) echo git ;; *) head -1 /run/secrets/gh_token ;; esac\n' > /tmp/askpass; \
+        chmod 700 /tmp/askpass; \
+        export GIT_ASKPASS=/tmp/askpass; \
     fi; \
     echo "==> Deploy ${DEPLOY_ID}: fetching ${REPO_REF}"; \
     if git clone --branch "$REPO_REF" --single-branch "$CLONE_URL" /app 2>/tmp/clone_err; then \
@@ -67,7 +68,7 @@ RUN --mount=type=secret,id=gh_token \
             echo ""; \
             echo "ERROR: Failed to clone repository."; \
             if [ ! -s /run/secrets/gh_token ]; then \
-                echo "The repo may be private. Re-run with --github-token <TOKEN>"; \
+                echo "The repo may be private: name a git_token for this environment."; \
             fi; \
             echo ""; \
             cat /tmp/clone_err; \
@@ -83,6 +84,7 @@ RUN --mount=type=secret,id=gh_token \
     # only record of what a running container was built from, and it was the
     # sole way to establish what a two-month-old production deployment was
     # actually serving. Stripping the credential keeps the traceability.
+    rm -f /tmp/askpass; \
     git -C /app remote set-url origin "$GIT_URL"; \
     if git -C /app config --get-regexp '^remote\..*\.url$' | grep -qE '://[^/@[:space:]]+@'; then \
         echo "ERROR: a credential survives in /app/.git/config"; \
