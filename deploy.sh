@@ -143,6 +143,7 @@ DATABASE_KIND=postgres
 UV_EXTRAS=""
 REFRESH_ARGS=()
 HOST_CONF=""
+SHARED_DIR=""
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -232,6 +233,11 @@ while [ $# -gt 0 ]; do
         --host-conf)
             shift
             HOST_CONF="$1"
+            ;;
+        # This environment's shared directory on the host ([server] shared).
+        --shared-dir)
+            shift
+            SHARED_DIR="$1"
             ;;
         --template)
             shift
@@ -545,7 +551,19 @@ if [ -n "$HOST_CONF" ]; then
     load_shape "$HOST_CONF" || exit 1
 fi
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR
+export SCRIPTS_DIR SHARED_DIR
+if [ -n "${SHARED_MODE:-}" ]; then
+    [ -n "$SHARED_DIR" ] || { echo "ERROR: [server] shared is set, but no --shared-dir was given"; exit 1; }
+    mkdir -p "$SHARED_DIR"
+fi
+# A mount whose host directory is missing would be created empty by docker,
+# and the server would start on nothing. Say so instead. (Not for a render,
+# which may run anywhere.)
+if [ "$RENDER_ONLY" = false ] && [ -n "${MOUNTS+x}" ]; then
+    for _m in "${MOUNTS[@]}"; do
+        [ -d "${_m%%:*}" ] || { echo "ERROR: mount ${_m}: no directory ${_m%%:*} on this host"; exit 1; }
+    done
+fi
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
 export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS

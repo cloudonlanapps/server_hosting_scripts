@@ -116,6 +116,8 @@ DEFAULT_ENVS="dev"
 #                       bootstrap / setup = what the server container runs
 #   [process.<name>]    another process on the same image: command,
 #                       replicas, and its own settings
+#   [mounts]            host directories mounted into the server and its
+#                       processes: <label> = <host path>:<container path>[:ro]
 #   [image]             the template: template = <Dockerfile beside this
 #                       file>, apt = packages added on top
 #
@@ -202,7 +204,7 @@ parse_product_conf "$DEFAULTS_FILE"
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|email_service|server_env|server|image) return 0 ;;
+        product|tooling|nginx|email_service|server_env|server|image|mounts) return 0 ;;
         process.*)
             # A process name is a compose service name and part of a shell
             # variable name in the conf: lowercase, digits and '-'.
@@ -218,7 +220,7 @@ known_section() {
 for _s in "${PC_SECTIONS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [server] [image] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "       Known: [product] [tooling] [nginx] [server] [image] [mounts] [env.<env>] [email_service] [email_service.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
         echo "              [process.<name>], <name> in lowercase, digits and '-', not server or db" >&2
         exit 1; }
@@ -238,7 +240,7 @@ done
 
 # [server] says how the server runs. Its keys are the ones native_deploy reads
 # from a conf of the same name, so a service is described the same way to both.
-SERVER_KEYS=" database extras app migrate bootstrap setup "
+SERVER_KEYS=" database extras app migrate bootstrap setup shared "
 for k in ${PC_KEYS[server]:-}; do
     case "$SERVER_KEYS" in
         *" $k "*) ;;
@@ -272,9 +274,30 @@ for _k in app migrate bootstrap setup; do conf_safe "[server] $_k" "$(pc server 
 # the server as the other processes reach it.
 container_value() {
     local v="$1"
-    v="${v//<data>/\/data}"; v="${v//<server_url>/http:\/\/server:8000}"
+    v="${v//<data>/\/data}"; v="${v//<server_url>/http:\/\/server:8000}"; v="${v//<shared>/\/shared}"
     printf '%s' "$v"
 }
+
+# [server] shared = ro | rw: the directory every deployment on this host
+# shares, mounted at /shared (<shared>). One service publishes a file there, a
+# public key, that the others read: rw for it, ro for them.
+SHARED_MODE="$(pc server shared '')"
+case "$SHARED_MODE" in ''|ro|rw) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] shared must be ro or rw, not '$SHARED_MODE'" >&2; exit 1 ;; esac
+
+# [mounts]: <label> = <host path>:<container path>[:ro]. A host path starts at
+# / or ~ (this host's home); the container path is absolute and not one the
+# tooling mounts itself.
+MOUNTS=()
+for _k in ${PC_KEYS[mounts]:-}; do
+    _m="${PC[mounts.$_k]}"
+    conf_safe "[mounts] $_k" "$_m"
+    IFS=: read -r _h _c _o _x <<<"$_m"
+    case "$_h" in "~"|"~/"*) _h="$HOME${_h#\~}" ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the host path must start with / or ~: $_m" >&2; exit 1 ;; esac
+    case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the container path must be absolute: $_m" >&2; exit 1 ;; esac
+    case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the only option is ro: $_m" >&2; exit 1 ;; esac
+    [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
+    MOUNTS+=("$_h:$_c${_o:+:$_o}")
+done
 # [process.<name>]: command (required), replicas (default 1); every other key
 # is a setting for that process alone, upper-cased like the server's.
 PROCESS_NAMES=()
@@ -526,6 +549,12 @@ render_conf() {
     [ -n "$SERVER_MIGRATE" ] && echo "SERVER_MIGRATE=\"$(container_value "$SERVER_MIGRATE")\""
     [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""
     [ -n "$SERVER_SETUP" ] && echo "SERVER_SETUP=\"$(container_value "$SERVER_SETUP")\""
+    [ -n "$SHARED_MODE" ] && echo "SHARED_MODE=\"$SHARED_MODE\""
+    if [ ${#MOUNTS[@]} -gt 0 ]; then
+        echo "MOUNTS=("
+        for _m in "${MOUNTS[@]}"; do echo "    \"$_m\""; done
+        echo ")"
+    fi
     if [ ${#PROCESS_NAMES[@]} -gt 0 ]; then
         echo
         echo "# Processes beside the server, on the same image, with the server's"
@@ -596,7 +625,7 @@ render_conf() {
     # [server_env] is passthrough and nothing else, so every key in it goes to
     # the server, even one named like a setting the installer reads elsewhere.
     for k in ${PC_KEYS[server_env]:-}; do
-        echo "    \"$(env_name "$k")=$(printf '%s' "${PC[server_env.$k]}")\""
+        echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$k]}")\""
     done
     # Set from one answer so nginx and the server cannot disagree about it.
     echo "    \"MAX_VIDEO_UPLOAD_SIZE_MB=$MAX_UPLOAD_MB\""
@@ -613,7 +642,7 @@ render_conf() {
             done
         done
         for k in ${PC_KEYS[server_env.$e]:-}; do
-            echo "    \"$(env_name "$k")=${PC[server_env.$e.$k]}\""
+            echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$e.$k]}")\""
         done
         echo ")"
     done

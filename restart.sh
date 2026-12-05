@@ -109,6 +109,10 @@ while [ $# -gt 0 ]; do
             shift
             HOST_CONF="$1"
             ;;
+        --shared-dir)
+            shift
+            SHARED_DIR="$1"
+            ;;
         --stack-name)
             shift
             STACK_NAME="$1"
@@ -246,7 +250,7 @@ if [ -n "${HOST_CONF:-}" ]; then
     load_shape "$HOST_CONF" || exit 1
 fi
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR
+export SCRIPTS_DIR SHARED_DIR
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
 export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD

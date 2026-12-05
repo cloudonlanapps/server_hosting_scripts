@@ -10,13 +10,14 @@
 # load_shape <host conf>
 #   Reads what the server runs and the processes beside it from the conf
 #   setup-conf.sh wrote, into SERVER_APP / SERVER_MIGRATE / SERVER_BOOTSTRAP /
-#   SERVER_SETUP, PROCESSES and PROCESS_<name>_COMMAND / _REPLICAS / _ENV.
+#   SERVER_SETUP, PROCESSES and PROCESS_<name>_COMMAND / _REPLICAS / _ENV, and
+#   what is mounted: MOUNTS and SHARED_MODE.
 #   Sourced in a subshell, so nothing else in the conf reaches the caller.
 load_shape() {
     local out
     out="$(bash -c '
         source "$1" >/dev/null || exit 1
-        for v in SERVER_APP SERVER_MIGRATE SERVER_BOOTSTRAP SERVER_SETUP; do
+        for v in SERVER_APP SERVER_MIGRATE SERVER_BOOTSTRAP SERVER_SETUP SHARED_MODE MOUNTS; do
             [ -n "${!v+x}" ] && declare -p "$v"
         done
         if [ -n "${PROCESSES+x}" ]; then
@@ -44,7 +45,8 @@ yaml_list() {
 #   Reads DATABASE_KIND (postgres|sqlite), HAVE_SECRET_KEY /
 #   HAVE_BOOTSTRAP_PASSWORD (true|false): which secrets this deployment has,
 #   UV_EXTRAS: the uv extras the image installs, if any, what load_shape read
-#   (SERVER_* and PROCESSES), COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where
+#   (SERVER_*, PROCESSES, MOUNTS, SHARED_MODE), SHARED_DIR (this environment's
+#   shared directory on the host), COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where
 #   docker-compose.yml is).
 #
 #   postgres: the database service, the server waiting on it, and the
@@ -88,9 +90,18 @@ YAML
             echo "      DATA_DIR: /data"
         fi
         for e in "$@"; do echo "      $e"; done
-        if [ "$kind" != postgres ]; then
+        local vols=() m
+        [ "$kind" != postgres ] && vols+=('${DATA_DIR}:/data')
+        # Not $([ ro ] && echo :ro): its status, 1 for rw, would stop the
+        # deploy under set -e.
+        case "${SHARED_MODE:-}" in
+            ro) vols+=("${SHARED_DIR:?}:/shared:ro") ;;
+            rw) vols+=("${SHARED_DIR:?}:/shared") ;;
+        esac
+        [ -n "${MOUNTS+x}" ] && for m in "${MOUNTS[@]}"; do vols+=("$m"); done
+        if [ ${#vols[@]} -gt 0 ]; then
             echo "    volumes:"
-            echo '      - ${DATA_DIR}:/data'
+            for m in "${vols[@]}"; do echo "      - $m"; done
         fi
     }
 

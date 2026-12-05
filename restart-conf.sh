@@ -138,6 +138,10 @@ ARGS=(
 [ ${#EXTRA_PLAIN_NAMES[@]} -gt 0 ] && ARGS+=(--extra-env-names "${EXTRA_PLAIN_NAMES[*]}")
 [ ${#EXTRA_SECRET_NAMES[@]} -gt 0 ] && ARGS+=(--extra-secret-env-names "${EXTRA_SECRET_NAMES[*]}")
 ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
+# The directory every deployment on this host shares, as native_deploy has one
+# per machine: a service used by every environment (one compute per host)
+# publishes there once.
+[ -n "${SHARED_MODE:-}" ] && ARGS+=(--shared-dir "$HOME/.local/share/server_hosting_shared")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
 [ -n "$STACK_NAME" ] && ARGS+=(--stack-name "$STACK_NAME")

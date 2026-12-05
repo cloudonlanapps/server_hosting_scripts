@@ -249,9 +249,26 @@ worker_tasks = ocr_tesseract,script_detect
 compute_url  = <server_url>
 ```
 
-Placeholders, in `[server]` commands and process settings: `<data>` is the
-server's data directory (`/data`), `<server_url>` the server as the processes
-reach it (`http://server:8000`).
+- `shared = ro | rw` — mount the directory every deployment on this host
+  shares (`~/.local/share/server_hosting_shared`, one per machine as
+  native_deploy has it) at `/shared`. It is how one deployment hands another a
+  file, such as a public key: `rw` for the one that writes it, `ro` for those
+  that read it. One host-wide directory, because the services that publish
+  there (an auth service, one compute per host) serve every environment.
+
+**`[mounts]`** — host directories mounted into the server and every process:
+`<label> = <host path>:<container path>[:ro]`. The host path starts at `/` or
+`~`; a deploy stops if it is missing rather than let docker create it empty.
+
+```ini
+[mounts]
+models  = /srv/models:/models:ro
+```
+
+Placeholders, in `[server]` commands, `[server_env]` values and process
+settings: `<data>` is the server's data directory (`/data`), `<shared>` the
+shared directory (`/shared`), `<server_url>` the server as the processes reach
+it (`http://server:8000`).
 
 **`[image]`** — the template the deploy image is built `FROM`.
 
