@@ -111,7 +111,8 @@ DEFAULT_ENVS="dev"
 #   [env.<name>]        branch / port / websites for one environment
 #   [server_env]        env passthrough for every environment
 #   [server_env.<name>] env passthrough for one environment only
-#   [server]            how the server runs: database = postgres|sqlite,
+#   [server]            how the server runs: database_url = where its
+#                       database is (per environment in [env.<name>]),
 #                       extras = uv extras to install, app / migrate /
 #                       bootstrap / setup = what the server container runs
 #   [process.<name>]    another process on the same image: command,
@@ -172,7 +173,7 @@ env_ref() {
 # because that is what an environment variable looks like — a translation the
 # config should not have to carry. [product] name is the deployment's name for
 # people (a deploy script's prompt), not a server setting.
-INSTALLER_KEYS=" name company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key "
+INSTALLER_KEYS=" name company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key database_url "
 is_server_key() { case "$INSTALLER_KEYS" in *" $1 "*) return 1 ;; *) return 0 ;; esac; }
 env_name() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
@@ -245,7 +246,7 @@ done
 
 # [server] says how the server runs. Its keys are the ones native_deploy reads
 # from a conf of the same name, so a service is described the same way to both.
-SERVER_KEYS=" database extras app migrate bootstrap setup shared network max_upload_mb "
+SERVER_KEYS=" database_url extras app migrate bootstrap setup shared network max_upload_mb "
 for k in ${PC_KEYS[server]:-}; do
     case "$SERVER_KEYS" in
         *" $k "*) ;;
@@ -256,9 +257,8 @@ done
 # server built from a repository. Most of what follows does not apply to it.
 IMAGE_PREBUILT="$(pc image prebuilt '')"
 if [ -n "$IMAGE_PREBUILT" ]; then
-    DATABASE_KIND="$(pc server database none)"
-    [ "$DATABASE_KIND" = none ] || { echo "ERROR: $DEFAULTS_FILE: [image] prebuilt runs no database of ours; [server] database must be none" >&2; exit 1; }
-    for _k in extras app migrate bootstrap setup; do
+    DATABASE_KIND=none
+    for _k in database_url extras app migrate bootstrap setup; do
         [ -z "${PC[server.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [server] $_k does not apply to [image] prebuilt" >&2; exit 1; }
     done
     for _k in template apt; do
@@ -274,16 +274,10 @@ if [ -n "$IMAGE_PREBUILT" ]; then
     case "$IMAGE_PORT" in ''|*[!0-9]*) echo "ERROR: $DEFAULTS_FILE: [image] port must be the image's port, a number: '$IMAGE_PORT'" >&2; exit 1 ;; esac
     IMAGE_HEALTH="$(pc image health '')"
 else
-    DATABASE_KIND="$(pc server database postgres)"
     for _k in version port health; do
         [ -z "${PC[image.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [image] $_k is for [image] prebuilt only" >&2; exit 1; }
     done
 fi
-case "$DATABASE_KIND" in
-    postgres|sqlite) ;;
-    none) [ -n "$IMAGE_PREBUILT" ] || { echo "ERROR: $DEFAULTS_FILE: [server] database = none is for [image] prebuilt only" >&2; exit 1; } ;;
-    *) echo "ERROR: $DEFAULTS_FILE: [server] database must be postgres or sqlite, not '$DATABASE_KIND'" >&2; exit 1 ;;
-esac
 
 # What the server container runs, in native_deploy's words. Unset, the
 # entrypoint's defaults hold: alembic, <package>_bootstrap, <package>_server.main:app.
@@ -326,6 +320,55 @@ container_value() {
 # public key, that the others read: rw for it, ro for them.
 SHARED_MODE="$(pc server shared '')"
 case "$SHARED_MODE" in ''|ro|rw) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] shared must be ro or rw, not '$SHARED_MODE'" >&2; exit 1 ;; esac
+
+# database_url: where the server's database is, in [server] for every
+# environment or in [env.<env>] for one. What it names decides what is deployed:
+#   sqlite:///<data>/... or sqlite:///<shared>/...   a file in a directory the
+#       server has mounted; no database container
+#   postgresql://... (any driver), or @<pass entry> holding one: a database on
+#       the network, reached as it is; no database container
+#   absent: a PostgreSQL container beside the server, as always.
+# Every environment names the same kind, so the stack has one shape.
+db_url_of() { printf '%s' "${PC[env.$1.database_url]:-${PC[server.database_url]:-}}"; }
+db_kind_of() {
+    case "$1" in
+        '') printf postgres ;;
+        sqlite:///*|sqlite+*:///*) printf sqlite ;;
+        @*|postgres://*|postgresql://*|postgresql+*://*) printf external ;;
+        *) return 1 ;;
+    esac
+}
+if [ -z "$IMAGE_PREBUILT" ]; then
+    DATABASE_KIND=""
+    for e in "${KNOWN_ENVS[@]}"; do
+        _u="$(db_url_of "$e")"
+        conf_safe "[env.$e] database_url" "$_u"
+        _k="$(db_kind_of "$_u")" || {
+            echo "ERROR: $DEFAULTS_FILE: database_url for $e must be sqlite:///<path>, a postgresql:// URL" >&2
+            echo "       or @<pass entry> holding one, got: $_u" >&2; exit 1; }
+        [ -z "$DATABASE_KIND" ] || [ "$DATABASE_KIND" = "$_k" ] || {
+            echo "ERROR: $DEFAULTS_FILE: database_url names a $DATABASE_KIND database for one environment and" >&2
+            echo "       a $_k one for $e; every environment's database is of one kind" >&2; exit 1; }
+        DATABASE_KIND="$_k"
+        case "$_k" in
+            sqlite)
+                # The file must be in a directory the server has mounted, or
+                # it would be lost with the container.
+                _p="$(container_value "$_u")"; _p="${_p#*:///}"
+                case "$_p" in
+                    /data/*) ;;
+                    /shared/*)
+                        [ "$SHARED_MODE" = rw ] || { echo "ERROR: $DEFAULTS_FILE: database_url for $e is in <shared>, which the server writes only with [server] shared = rw" >&2; exit 1; } ;;
+                    *) echo "ERROR: $DEFAULTS_FILE: database_url for $e: a sqlite file goes under <data>/ or <shared>/, got: $_u" >&2; exit 1 ;;
+                esac ;;
+            external)
+                # A password in the config would be in every checkout of it.
+                case "$_u" in
+                    *://*:*@*) echo "ERROR: $DEFAULTS_FILE: database_url for $e has a password in it; keep the URL in pass and write @<entry>" >&2; exit 1 ;;
+                esac ;;
+        esac
+    done
+fi
 
 # [server] network = shared: join the network every deployment on this host
 # shares, reachable there by the project's name from any environment.
@@ -438,7 +481,7 @@ for e in "${KNOWN_ENVS[@]}"; do
     fi
     [ -n "${PC[env.$e.port]+x}" ]   || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] port" >&2; exit 1; }
     if [ "$DATABASE_KIND" != postgres ] && [ -n "${PC[env.$e.postgres_password]+x}" ]; then
-        echo "ERROR: $DEFAULTS_FILE: [env.$e] postgres_password, but [server] database is $DATABASE_KIND" >&2; exit 1
+        echo "ERROR: $DEFAULTS_FILE: [env.$e] postgres_password, but database_url names the database ($DATABASE_KIND)" >&2; exit 1
     fi
     if [ -n "${PC[env.$e.git_token]:-}" ] && [ -n "${PC[env.$e.github_token]:-}" ]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] sets both git_token and github_token; keep git_token" >&2; exit 1
@@ -668,6 +711,14 @@ render_conf() {
             echo "${e}_POSTGRES_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" postgres_password)")\""
             echo "${e}_SECRET_KEY_PASS=\"$(pass_of "$(pc "env.$e" secret_key)")\""
         else
+            # The database the config names: a secret when it is in pass, the
+            # URL as the server sees it otherwise.
+            _u="$(db_url_of "$e")"
+            case "$_u" in
+                '') ;;
+                @*) echo "${e}_DATABASE_URL_PASS=\"$(pass_of "$_u")\"" ;;
+                *)  echo "${e}_DATABASE_URL=\"$(container_value "$_u")\"" ;;
+            esac
             # No database password, and the other two only for a server that
             # seeds an admin or signs tokens.
             _bp="$(pc "env.$e" bootstrap_password '')"; _sk="$(pc "env.$e" secret_key '')"

@@ -76,6 +76,10 @@ else
     POSTGRES_PASSWORD_PASS=""
     _v="${ENV}_SECRET_KEY_PASS"; SECRET_KEY_PASS="${!_v:-}"
 fi
+# The database the product config names (database_url): its URL as the server
+# sees it, or the pass entry holding it.
+_v="${ENV}_DATABASE_URL"; DATABASE_URL_VALUE="${!_v:-}"
+_v="${ENV}_DATABASE_URL_PASS"; DATABASE_URL_PASS="${!_v:-}"
 
 if ! command -v pass &> /dev/null; then
     echo "ERROR: 'pass' (password manager) is not installed."
@@ -83,7 +87,7 @@ if ! command -v pass &> /dev/null; then
 fi
 
 KEYS=()
-for _k in "$BOOTSTRAP_PASSWORD_PASS" "$POSTGRES_PASSWORD_PASS" "$SECRET_KEY_PASS"; do
+for _k in "$BOOTSTRAP_PASSWORD_PASS" "$POSTGRES_PASSWORD_PASS" "$SECRET_KEY_PASS" "$DATABASE_URL_PASS"; do
     [ -n "$_k" ] && KEYS+=("$_k")
 done
 
@@ -106,6 +110,7 @@ BOOTSTRAP_PASSWORD=""; POSTGRES_PASSWORD=""; SECRET_KEY=""
 [ -n "$BOOTSTRAP_PASSWORD_PASS" ] && BOOTSTRAP_PASSWORD=$(pass show "$BOOTSTRAP_PASSWORD_PASS")
 [ -n "$POSTGRES_PASSWORD_PASS" ] && POSTGRES_PASSWORD=$(pass show "$POSTGRES_PASSWORD_PASS")
 [ -n "$SECRET_KEY_PASS" ] && SECRET_KEY=$(pass show "$SECRET_KEY_PASS")
+[ -n "$DATABASE_URL_PASS" ] && DATABASE_URL_VALUE=$(pass show "$DATABASE_URL_PASS")
 
 # Re-resolve the optional generic extra-env (same as deploy-conf.sh) so the
 # values are in this process env and survive the restart; only names forwarded.
@@ -128,6 +133,7 @@ STACK_NAME=""
 [ -n "$BOOTSTRAP_PASSWORD" ] && export DEPLOY_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD"
 [ -n "$POSTGRES_PASSWORD" ] && export DEPLOY_POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
 [ -n "$SECRET_KEY" ] && export DEPLOY_SECRET_KEY="$SECRET_KEY"
+[ -n "$DATABASE_URL_VALUE" ] && export DEPLOY_DATABASE_URL="$DATABASE_URL_VALUE"
 
 ARGS=(
     --project "$PROJECT"

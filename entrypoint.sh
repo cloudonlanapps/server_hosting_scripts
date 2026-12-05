@@ -76,9 +76,9 @@ read_secret() {
     fi
 }
 
-# postgres (the default) or sqlite, set by the deploy. A sqlite server keeps
-# its database in its own data directory, so there is nothing to wait for and
-# no database password.
+# postgres (the default), sqlite or external, set by the deploy. Only a postgres
+# stack has a database container to wait for and a database password; the
+# others are given their database's URL whole.
 DATABASE_KIND="${DATABASE_KIND:-postgres}"
 
 POSTGRES_PASSWORD="$(read_secret postgres_password)"
@@ -109,9 +109,14 @@ if [ "$DATABASE_KIND" = postgres ]; then
     done
 
     echo "    PostgreSQL is ready."
+elif [ "$DATABASE_KIND" = sqlite ]; then
+    # The file's directory, from the URL the deploy gave (sqlite:////data/...).
+    _db_url="$(read_secret database_url)"
+    _db_file="${_db_url#*:///}"
+    mkdir -p "$(dirname "$_db_file")"
+    echo "==> Database: sqlite, $_db_file"
 else
-    mkdir -p /data/db
-    echo "==> Database: sqlite, in /data/db"
+    echo "==> Database: on the network"
 fi
 
 # --frozen --no-dev matches how the image was built (uv sync --frozen --no-dev).

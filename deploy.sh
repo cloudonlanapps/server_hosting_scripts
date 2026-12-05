@@ -36,6 +36,8 @@ source "./lib_git.sh"
 # for the four flags above. A command line is readable by every local user
 # (ps, /proc/<pid>/cmdline); a process's environment only by its owner and
 # root, so deploy-conf.sh passes them this way. A flag, when given, wins.
+# DEPLOY_DATABASE_URL is the database a sqlite or external stack is given
+# (--database), as the server sees it; a postgres stack builds its own.
 #   --package-name NAME Python package installed in the server image, if it differs
 #                       from --project (default: same as --project)
 #   --stack-name NAME   Names the docker stack, its containers and its data dir.
@@ -74,10 +76,11 @@ show_usage() {
     echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)"
     echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode)"
     echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
-    echo "  --database KIND     postgres (default: a database container beside the server)"
-    echo "                      or sqlite (a file in the server's data directory; no"
-    echo "                      postgres password, and the signing key and bootstrap"
-    echo "                      password only if the server uses them)"
+    echo "  --database KIND     postgres (default: a database container beside the server),"
+    echo "                      sqlite (a file in a mounted directory) or external (a"
+    echo "                      database on the network). For the last two the URL is"
+    echo "                      DEPLOY_DATABASE_URL; no postgres password, and the signing"
+    echo "                      key and bootstrap password only if the server uses them"
     echo "  --extras A,B        uv extras installed in the image"
     echo "  --template FILE     the product's own template instead of Dockerfile.base"
     echo "  --apt \"PKG ...\"     packages added on top of the template"
@@ -130,6 +133,7 @@ BOOTSTRAP_PASSWORD="${DEPLOY_BOOTSTRAP_PASSWORD:-}"
 POSTGRES_PASSWORD="${DEPLOY_POSTGRES_PASSWORD:-}"
 SECRET_KEY="${DEPLOY_SECRET_KEY:-}"
 GITHUB_TOKEN="${DEPLOY_GITHUB_TOKEN:-}"
+GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 RESET_DB=false
 DEV_MODE=false
 GIT_BRANCH=""
@@ -332,7 +336,7 @@ fi
 PREBUILT="${IMAGE_PREBUILT:-}"
 
 # The values are read; nothing this script starts needs a second copy.
-unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_GITHUB_TOKEN
+unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_GITHUB_TOKEN DEPLOY_DATABASE_URL
 
 # Check prerequisites. A render needs only the compose CLI, not the daemon.
 if ! command -v docker &> /dev/null; then
@@ -347,9 +351,11 @@ if [ "$RENDER_ONLY" = false ] && ! docker info &> /dev/null; then
 fi
 
 case "$DATABASE_KIND" in
-    postgres|sqlite) ;;
+    postgres) ;;
+    sqlite|external)
+        [ -n "$GIVEN_DATABASE_URL" ] || { echo "ERROR: --database $DATABASE_KIND needs the database's URL in DEPLOY_DATABASE_URL"; exit 1; } ;;
     none) [ -n "$PREBUILT" ] || { echo "ERROR: --database none is for a prebuilt image only"; exit 1; } ;;
-    *) echo "ERROR: --database must be postgres or sqlite, not '$DATABASE_KIND'"; exit 1 ;;
+    *) echo "ERROR: --database must be postgres, sqlite or external, not '$DATABASE_KIND'"; exit 1 ;;
 esac
 
 # Validate required arguments. A postgres stack has always needed all four
@@ -361,7 +367,7 @@ if [ -n "$PREBUILT" ]; then
         show_usage
         exit 1
     fi
-elif [ "$DATABASE_KIND" = sqlite ]; then
+elif [ "$DATABASE_KIND" != postgres ]; then
     if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ]; then
         echo "ERROR: --project and --git-url are required"
         show_usage
@@ -554,7 +560,7 @@ export BOOTSTRAP_PASSWORD
 # a mounted secret now, so it is no longer available to compose as a variable.
 # The whole URL is mounted as one secret, which the application reads straight
 # from the secrets dir with no code change.
-DATABASE_URL="$(database_url_for "$DATABASE_KIND")"
+DATABASE_URL="${GIVEN_DATABASE_URL:-$(database_url_for "$DATABASE_KIND")}"
 export DATABASE_URL
 export DATA_DIR
 export SERVER_PORT
