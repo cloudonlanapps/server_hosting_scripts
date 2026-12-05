@@ -271,8 +271,9 @@ message broker), or the server's own image (a worker).
 
 Every other key is a setting for that service alone, upper-cased. A service
 takes no secrets of its own. Within the deployment the services reach each
-other by name: the server is `server`, a broker `[service.broker]` is
-`broker`.
+other by service name: the server is `server`, a broker `[service.broker]` is
+`broker`. Other deployments on the shared network use the container's name
+(below).
 
 ```ini
 [service.broker]
@@ -293,18 +294,25 @@ compute_url  = <server_url>
   shares (`~/.local/share/server_hosting_shared`, one per machine as
   native_deploy has it) at `/shared`. It is how one deployment hands another a
   file, such as a public key: `rw` for the one that writes it, `ro` for those
-  that read it. One host-wide directory, because the services that publish
-  there (an auth service, one compute per host) serve every environment.
+  that read it. One host-wide directory: a deployment publishes under a path
+  of its own, such as `<shared>/auth/dev/`, and the config of each reader
+  names the one it means.
 
 - `network = own | shared` (default `own`) — `shared` also joins the network
   every deployment on the host shares (`server_hosting`, created by the first
-  deploy that needs it), where the server answers to the project's name (and
-  the same with `-` for `_`): another deployment, of any environment, reaches
-  it at `http://<project>:8000`. Since the name is the project's, such a
-  service runs once per host, in one environment; a deploy stops while
-  another stack holds the name. `client` joins the same network to call the
-  services there, answering to no name, so every environment of a product
-  may.
+  deploy that needs it). There each container is reached by its name, which
+  is its environment's own, so every environment of every product runs side
+  by side and a caller names the one it means:
+  - the server: `<company_id>_<project>_server_<env>`;
+  - a service: `<company_id>_<project>_<service>_<env>` (one with replicas has
+    no single name);
+  - without `company_id`, `<project>-<branch>-server` and
+    `<project>-<branch>-<service>` (`<project>-dev-...` for dev).
+
+  So an rl_server's dev environment calls a compute's dev one at
+  `http://acme_compute_server_dev:8000`, and its broker at
+  `mqtt://acme_compute_mqtt_dev:1883`; port 8000 is the server's inside the
+  container, whatever the environment publishes.
 
 **`[mounts]`** — host directories mounted into the server and every service on
 its image:

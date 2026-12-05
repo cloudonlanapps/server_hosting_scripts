@@ -35,15 +35,6 @@ load_shape() {
     eval "${out//declare /declare -g }"
 }
 
-# network_aliases <project> — the server's names on the shared network: the
-# project's name, and with '-' for '_' too, for clients stricter than DNS.
-network_aliases() {
-    local a="$1"
-    printf '%s' "$a"
-    [ "${a//_/-}" != "$a" ] && printf ' %s' "${a//_/-}"
-    return 0
-}
-
 # ensure_network <name> — create the shared network unless it exists.
 ensure_network() {
     local err
@@ -54,23 +45,6 @@ ensure_network() {
             docker network create "$1" >/dev/null ;;
         *) echo "ERROR: docker network inspect $1: $err" >&2; return 1 ;;
     esac
-}
-
-# check_alias_free <project> <compose project> — fail if a server of another
-# stack already answers to <project> on the shared network: two would share
-# the name, and docker would hand callers either.
-check_alias_free() {
-    local others
-    others="$(docker ps --filter "label=server_hosting.alias=$1" \
-        --format '{{.Label "com.docker.compose.project"}} {{.Names}}')" || {
-        echo "ERROR: could not list the running containers" >&2; return 1; }
-    others="$(printf '%s\n' "$others" | awk -v p="$2" 'NF && $1 != p { print "    " $2 " (" $1 ")" }')"
-    [ -z "$others" ] && return 0
-    echo "ERROR: another deployment already answers to '$1' on the shared network:" >&2
-    echo "$others" >&2
-    echo "       The network is one per host, so a service on it is deployed once" >&2
-    echo "       (in one environment). Stop that one first." >&2
-    return 1
 }
 
 # check_gpu_free <compose project> — fail if a container of another project,
@@ -104,8 +78,13 @@ yaml_list() {
 #   UV_EXTRAS: the uv extras the image installs, if any, what load_shape read
 #   (SERVER_*, SERVICES, MOUNTS, SHARED_MODE, SERVER_NETWORK), SHARED_DIR
 #   (the host's shared directory), SHARED_NETWORK (the host's shared
-#   network), NETWORK_ALIASES (the server's names on it) and PROJECT_NAME,
-#   COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where docker-compose.yml is).
+#   network), CONTAINER_NAME_PATTERN (the services' container names, %s the
+#   service) and PROJECT_NAME, COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where
+#   docker-compose.yml is).
+#
+#   On the shared network every container is reached by its name, which is
+#   the environment's own: the server's SERVER_CONTAINER_NAME, a service's
+#   from CONTAINER_NAME_PATTERN. A service with replicas has no one name.
 #
 #   A gpu service reserves the GPU and is labelled server_hosting.gpu, which
 #   deploy.sh checks so that a host runs one at a time.
@@ -175,18 +154,13 @@ YAML
         fi
     }
 
-    # The environment's shared network, beside the stack's own (which naming
-    # any network replaces unless it is listed too).
-    networks() {  # networks <aliases...>
+    # The host's shared network, beside the stack's own (which naming any
+    # network replaces unless it is listed too).
+    networks() {
         [ -n "${SERVER_NETWORK:-}" ] || return 0
         echo "    networks:"
         echo "      default: {}"
-        if [ $# -gt 0 ]; then
-            echo "      shared:"
-            echo "        aliases: [$(printf '%s, ' "$@" | sed 's/, $//')]"
-        else
-            echo "      shared: {}"
-        fi
+        echo "      shared: {}"
     }
 
     {
@@ -231,12 +205,7 @@ YAML
         [ -n "${SERVER_BOOTSTRAP:-}" ] && server_env+=("BOOTSTRAP_CMD: $(yaml_list "$SERVER_BOOTSTRAP" | sed 's/^\[//; s/\]$//')")
         [ -n "${SERVER_SETUP:-}" ] && server_env+=("SETUP_CMD: $(yaml_list "$SERVER_SETUP" | sed 's/^\[//; s/\]$//')")
         shared "${server_env[@]}"
-        # shellcheck disable=SC2086  # the aliases, a list
-        if [ "${SERVER_NETWORK:-}" = shared ]; then networks ${NETWORK_ALIASES:-}; else networks; fi
-        if [ "${SERVER_NETWORK:-}" = shared ]; then
-            echo "    labels:"
-            echo "      server_hosting.alias: \"$PROJECT_NAME\""
-        fi
+        networks
         # What the server waits for: its database, and the services that start
         # before it.
         local deps=()
@@ -269,6 +238,7 @@ YAML
                 # A published image, run as it is, with its own settings only.
                 echo "    image: ${!img_var}"
                 echo "    restart: unless-stopped"
+                [ "${!rep_var}" = 1 ] && echo "    container_name: $(printf "${CONTAINER_NAME_PATTERN:?}" "$n")"
             else
                 echo "    extends:"
                 echo "      file: ${SCRIPTS_DIR:?}/docker-compose.yml"
@@ -276,7 +246,11 @@ YAML
                 echo "    image: $image"
                 echo "    pull_policy: never"
                 echo "    build: !reset null"
-                echo "    container_name: !reset null"
+                if [ "${!rep_var}" = 1 ]; then
+                    echo "    container_name: $(printf "${CONTAINER_NAME_PATTERN:?}" "$n")"
+                else
+                    echo "    container_name: !reset null"
+                fi
                 echo "    ports: !reset []"
             fi
             echo "    healthcheck:"

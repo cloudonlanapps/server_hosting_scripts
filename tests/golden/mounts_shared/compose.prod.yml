@@ -88,6 +88,7 @@ services:
   worker:
     command:
       - reader-worker
+    container_name: reader-release-worker
     depends_on:
       server:
         condition: service_healthy
