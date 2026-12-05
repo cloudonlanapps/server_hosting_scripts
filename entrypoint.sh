@@ -6,11 +6,11 @@ if [ -z "$PROJECT_NAME" ]; then
     exit 1
 fi
 
-# A process other than the server ([process.<name>] in the product config) is
-# started with its command as arguments. The server has already migrated the
-# database (each process waits for it to be healthy), so a process only runs.
+# A service on the server's image ([service.<name>] in the product config) is
+# started with its command as arguments, and only runs it: the server migrates
+# the database.
 if [ $# -gt 0 ]; then
-    echo "==> Process: $*"
+    echo "==> Service: $*"
     exec uv run --frozen --no-dev "$@"
 fi
 

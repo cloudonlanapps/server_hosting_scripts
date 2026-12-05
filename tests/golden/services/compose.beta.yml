@@ -1,5 +1,24 @@
-name: jobs-dev
+name: jobs-beta_release
 services:
+  broker:
+    command:
+      - mosquitto
+      - -c
+      - /mosquitto-no-auth.conf
+    deploy:
+      replicas: 1
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mosquitto_sub -t health -E
+      timeout: 5s
+      interval: 10s
+      retries: 5
+      start_period: 10s
+    image: eclipse-mosquitto:2
+    networks:
+      default: null
+    restart: unless-stopped
   server:
     build:
       context: @SCRIPTS@
@@ -8,18 +27,22 @@ services:
         BASE_IMAGE: server_hosting_base:148c77930778
         DEPLOY_ID: ""
         GIT_URL: https://git.example.org/acme/jobs_service.git
-        REPO_BRANCH: main
+        REPO_BRANCH: beta_release
         UV_OFFLINE: ""
       secrets:
         - source: gh_token
-    container_name: jobs-dev-server
+    container_name: jobs-beta_release-server
+    depends_on:
+      broker:
+        condition: service_healthy
+        required: true
     environment:
       APP_MODULE: jobs.main:app
       BOOTSTRAP_CMD: none
-      CORS_ALLOWED_ORIGINS: '*'
+      CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
       DATA_DIR: /data
       DATABASE_KIND: sqlite
-      ENVIRONMENT: development
+      ENVIRONMENT: production
       MIGRATE_CMD: jobs-migrate
       MQTT_URL: mqtt://broker:1883
       PACKAGE_NAME: ""
@@ -37,13 +60,14 @@ services:
       interval: 30s
       retries: 3
       start_period: 1m0s
-    image: jobs-dev-server
+    image: jobs-beta_release-server
     networks:
       default: null
     ports:
       - mode: ingress
+        host_ip: 127.0.0.1
         target: 8000
-        published: "8041"
+        published: "9042"
         protocol: tcp
     restart: unless-stopped
     secrets:
@@ -53,17 +77,17 @@ services:
         target: /run/secrets/api_key
     volumes:
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/uploads
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release/uploads
         target: /data/uploads
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/static
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release/static
         target: /data/static
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release
         target: /data
         bind:
           create_host_path: true
@@ -79,10 +103,10 @@ services:
     environment:
       CACHE_DIR: /data/cache
       COMPUTE_URL: http://server:8000
-      CORS_ALLOWED_ORIGINS: '*'
+      CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
       DATA_DIR: /data
       DATABASE_KIND: sqlite
-      ENVIRONMENT: development
+      ENVIRONMENT: production
       MQTT_URL: mqtt://broker:1883
       PACKAGE_NAME: ""
       PROJECT_NAME: jobs
@@ -100,7 +124,7 @@ services:
       retries: 3
       start_period: 1m0s
       disable: true
-    image: jobs-dev-server
+    image: jobs-beta_release-server
     networks:
       default: null
     pull_policy: never
@@ -112,17 +136,17 @@ services:
         target: /run/secrets/api_key
     volumes:
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/uploads
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release/uploads
         target: /data/uploads
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/static
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release/static
         target: /data/static
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release
         target: /data
         bind:
           create_host_path: true
@@ -138,10 +162,10 @@ services:
       replicas: 2
     environment:
       COMPUTE_URL: http://server:8000
-      CORS_ALLOWED_ORIGINS: '*'
+      CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
       DATA_DIR: /data
       DATABASE_KIND: sqlite
-      ENVIRONMENT: development
+      ENVIRONMENT: production
       MQTT_URL: mqtt://broker:1883
       PACKAGE_NAME: ""
       PROJECT_NAME: jobs
@@ -159,7 +183,7 @@ services:
       retries: 3
       start_period: 1m0s
       disable: true
-    image: jobs-dev-server
+    image: jobs-beta_release-server
     networks:
       default: null
     pull_policy: never
@@ -171,30 +195,30 @@ services:
         target: /run/secrets/api_key
     volumes:
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/uploads
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release/uploads
         target: /data/uploads
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main/static
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release/static
         target: /data/static
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/processes/home/.local/share/server_dev_jobs_main
+        source: @WORK@/services/home/.local/share/server_jobs_beta_release
         target: /data
         bind:
           create_host_path: true
 networks:
   default:
-    name: jobs-dev_default
+    name: jobs-beta_release_default
 secrets:
   api_key:
-    name: jobs-dev_api_key
+    name: jobs-beta_release_api_key
     environment: API_KEY
   database_url:
-    name: jobs-dev_database_url
+    name: jobs-beta_release_database_url
     environment: DATABASE_URL
   gh_token:
-    name: jobs-dev_gh_token
+    name: jobs-beta_release_gh_token
     environment: GITHUB_TOKEN

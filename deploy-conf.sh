@@ -52,10 +52,7 @@ fi
 source "$CONF_FILE"
 
 # Validate conf
-# A prebuilt image ([image] prebuilt) has no repository, branch or CORS.
-_required=(PROJECT GIT_URL)
-[ -n "${IMAGE_PREBUILT:-}" ] && _required=(PROJECT)
-for var in "${_required[@]}"; do
+for var in PROJECT GIT_URL; do
     if [ -z "${!var}" ]; then
         echo "ERROR: $CONF_FILE must define $var"
         exit 1
@@ -102,9 +99,7 @@ fi
 # 8001 and CORS to "*"). In server mode, branch / port / allowed_websites
 # are all required.
 if [ "$ENV" != "dev" ]; then
-    _pairs=("${GIT_BRANCH_VAR}:${GIT_BRANCH}" "${PORT_VAR}:${PORT}" "${ALLOWED_WEBSITES_VAR}:${ALLOWED_WEBSITES}")
-    [ -n "${IMAGE_PREBUILT:-}" ] && _pairs=("${PORT_VAR}:${PORT}")
-    for pair in "${_pairs[@]}"; do
+    for pair in "${GIT_BRANCH_VAR}:${GIT_BRANCH}" "${PORT_VAR}:${PORT}" "${ALLOWED_WEBSITES_VAR}:${ALLOWED_WEBSITES}"; do
         name="${pair%%:*}"
         val="${pair#*:}"
         if [ -z "$val" ]; then
@@ -217,8 +212,6 @@ echo "==> Deploying ${PROJECT} [${ENV}] (branch: ${GIT_BRANCH:-repo default}, po
 # deployment is never renamed out from under itself.
 STACK_NAME=""
 [ -n "${STACK_PREFIX:-}" ] && STACK_NAME="${STACK_PREFIX}_${PROJECT}_${ENV}"
-# A prebuilt image has no branch to name the stack after.
-[ -z "$STACK_NAME" ] && [ -n "${IMAGE_PREBUILT:-}" ] && STACK_NAME="${PROJECT}_${ENV}"
 
 # Secrets go to deploy.sh in its environment, never on its command line, which
 # every local user can read (#25).

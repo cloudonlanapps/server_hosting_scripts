@@ -8,28 +8,30 @@
 # from a later file but never take away.
 
 # load_shape <host conf>
-#   Reads what the server runs and the processes beside it from the conf
+#   Reads what the server runs and the services beside it from the conf
 #   setup-conf.sh wrote, into SERVER_APP / SERVER_MIGRATE / SERVER_BOOTSTRAP /
-#   SERVER_SETUP, PROCESSES and PROCESS_<name>_COMMAND / _REPLICAS / _ENV, and
-#   what is mounted: MOUNTS and SHARED_MODE.
+#   SERVER_SETUP, SERVICES and SERVICE_<name>_IMAGE / _COMMAND / _START /
+#   _HEALTH / _REPLICAS / _GPU / _ENV, and what is mounted: MOUNTS and
+#   SHARED_MODE.
 #   Sourced in a subshell, so nothing else in the conf reaches the caller.
 load_shape() {
     local out
     out="$(bash -c '
         source "$1" >/dev/null || exit 1
-        for v in SERVER_APP SERVER_MIGRATE SERVER_BOOTSTRAP SERVER_SETUP SHARED_MODE MOUNTS SERVER_NETWORK \
-                 IMAGE_PREBUILT IMAGE_PORT IMAGE_HEALTH; do
+        for v in SERVER_APP SERVER_MIGRATE SERVER_BOOTSTRAP SERVER_SETUP SHARED_MODE MOUNTS SERVER_NETWORK; do
             [ -n "${!v+x}" ] && declare -p "$v"
         done
-        if [ -n "${PROCESSES+x}" ]; then
-            declare -p PROCESSES
-            for n in "${PROCESSES[@]}"; do
-                b="PROCESS_${n//-/_}"
-                declare -p "${b}_COMMAND" "${b}_REPLICAS" "${b}_ENV" || exit 1
-                [ -n "$(eval "echo \${${b}_GPU+x}")" ] && declare -p "${b}_GPU"
+        if [ -n "${SERVICES+x}" ]; then
+            declare -p SERVICES
+            for n in "${SERVICES[@]}"; do
+                b="SERVICE_${n//-/_}"
+                declare -p "${b}_START" "${b}_REPLICAS" "${b}_ENV" || exit 1
+                for f in IMAGE COMMAND HEALTH GPU; do
+                    [ -n "$(eval "echo \${${b}_$f+x}")" ] && declare -p "${b}_$f"
+                done
             done
         fi
-        exit 0' _ "$1")" || { echo "ERROR: could not read the processes from $1" >&2; return 1; }
+        exit 0' _ "$1")" || { echo "ERROR: could not read the services from $1" >&2; return 1; }
     eval "${out//declare /declare -g }"
 }
 
@@ -72,7 +74,7 @@ check_alias_free() {
 }
 
 # check_gpu_free <compose project> — fail if a container of another project,
-# labelled server_hosting.gpu, is running: a host runs one GPU process.
+# labelled server_hosting.gpu, is running: a host runs one GPU service.
 check_gpu_free() {
     local others
     others="$(docker ps --filter label=server_hosting.gpu=true \
@@ -80,9 +82,9 @@ check_gpu_free() {
         echo "ERROR: could not list the running containers" >&2; return 1; }
     others="$(printf '%s\n' "$others" | awk -v p="$1" 'NF && $1 != p { print "    " $2 " (" $1 ")" }')"
     [ -z "$others" ] && return 0
-    echo "ERROR: this deployment has a GPU process, and this host already runs one:" >&2
+    echo "ERROR: this deployment has a GPU service, and this host already runs one:" >&2
     echo "$others" >&2
-    echo "       A host runs one GPU process. Stop that one first, or turn gpu off here." >&2
+    echo "       A host runs one GPU service. Stop that one first, or turn gpu off here." >&2
     return 1
 }
 
@@ -100,12 +102,12 @@ yaml_list() {
 #   Reads DATABASE_KIND (postgres|sqlite), HAVE_SECRET_KEY /
 #   HAVE_BOOTSTRAP_PASSWORD (true|false): which secrets this deployment has,
 #   UV_EXTRAS: the uv extras the image installs, if any, what load_shape read
-#   (SERVER_*, PROCESSES, MOUNTS, SHARED_MODE, SERVER_NETWORK), SHARED_DIR
+#   (SERVER_*, SERVICES, MOUNTS, SHARED_MODE, SERVER_NETWORK), SHARED_DIR
 #   (the host's shared directory), SHARED_NETWORK (the host's shared
 #   network), NETWORK_ALIASES (the server's names on it) and PROJECT_NAME,
 #   COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where docker-compose.yml is).
 #
-#   A gpu process reserves the GPU and is labelled server_hosting.gpu, which
+#   A gpu service reserves the GPU and is labelled server_hosting.gpu, which
 #   deploy.sh checks so that a host runs one at a time.
 #
 #   postgres: the database service, the server waiting on it, and the
@@ -115,22 +117,28 @@ yaml_list() {
 #   URL (a file under /data or /shared, or a database on the network), and its
 #   data directory is mounted whole at /data and named to it as DATA_DIR.
 #
-#   Each process is the server's service from docker-compose.yml (extends),
-#   with what this file adds to the server, its own command and settings,
-#   no build, port, container name or health check, and the server's image.
-#   It starts once the server is healthy, so after the migrations.
+#   A service on the server's image is the server's service from
+#   docker-compose.yml (extends), with what this file adds to the server, its
+#   own command and settings, and no build, port or container name. A service
+#   on a published image gets its own settings and nothing of the server's.
+#   start = after: it waits for the server to be healthy, so for the
+#   migrations. start = before: the server waits for it (healthy, if it has a
+#   health check; running, if not).
 write_core_override() {
     local path="$1" kind="${DATABASE_KIND:-postgres}"
     local secrets=()
     [ "${HAVE_SECRET_KEY:-true}" = true ] && secrets+=(secret_key)
     [ "${HAVE_BOOTSTRAP_PASSWORD:-true}" = true ] && secrets+=(bootstrap_password)
     [ "$kind" = postgres ] && secrets+=(postgres_password)
-    local procs=()
-    [ -n "${PROCESSES+x}" ] && procs=("${PROCESSES[@]}")
+    local svcs=()
+    [ -n "${SERVICES+x}" ] && svcs=("${SERVICES[@]}")
     local image="${COMPOSE_PROJECT_NAME}-server"
-    local s n b e
+    local s n b e own_image=false
+    for n in "${svcs[@]}"; do
+        b="SERVICE_${n//-/_}_IMAGE"; [ -n "${!b:-}" ] || own_image=true
+    done
 
-    # What the server and every process share from this file.
+    # What the server and every service on its image share from this file.
     shared() {  # shared <extra env lines...>
         if [ ${#secrets[@]} -gt 0 ]; then
             echo "    secrets:"
@@ -161,16 +169,7 @@ YAML
             rw) vols+=("${SHARED_DIR:?}:/shared") ;;
         esac
         [ -n "${MOUNTS+x}" ] && for m in "${MOUNTS[@]}"; do vols+=("$m"); done
-        # A published image gets only what it is given: not the server's
-        # upload and static directories.
-        if [ -n "${IMAGE_PREBUILT:-}" ]; then
-            if [ ${#vols[@]} -gt 0 ]; then
-                echo "    volumes: !override"
-                for m in "${vols[@]}"; do echo "      - $m"; done
-            else
-                echo "    volumes: !reset []"
-            fi
-        elif [ ${#vols[@]} -gt 0 ]; then
+        if [ ${#vols[@]} -gt 0 ]; then
             echo "    volumes:"
             for m in "${vols[@]}"; do echo "      - $m"; done
         fi
@@ -219,25 +218,8 @@ YAML
 YAML
         fi
         echo "  server:"
-        # Named, so the processes can run the image the server builds.
-        [ ${#procs[@]} -gt 0 ] && echo "    image: $image"
-        # A published image, run as it is: nothing to build, none of the
-        # server's secrets, and its own health check or none.
-        if [ -n "${IMAGE_PREBUILT:-}" ]; then
-            echo "    image: $IMAGE_PREBUILT"
-            echo "    build: !reset null"
-            echo "    secrets: !reset []"
-            echo "    healthcheck:"
-            if [ -n "${IMAGE_HEALTH:-}" ]; then
-                echo "      test: [\"CMD-SHELL\", $(yaml_list "$IMAGE_HEALTH" | sed 's/^\[//; s/\]$//')]"
-                echo "      interval: 10s"
-                echo "      timeout: 5s"
-                echo "      retries: 5"
-                echo "      start_period: 10s"
-            else
-                echo "      disable: true"
-            fi
-        fi
+        # Named, so the services on it can run the image the server builds.
+        [ "$own_image" = true ] && echo "    image: $image"
         if [ -n "${UV_EXTRAS:-}" ]; then
             echo "    build:"
             echo "      args:"
@@ -255,16 +237,27 @@ YAML
             echo "    labels:"
             echo "      server_hosting.alias: \"$PROJECT_NAME\""
         fi
-        if [ "$kind" = postgres ]; then
-            cat <<'YAML'
-    depends_on:
-      db:
-        condition: service_healthy
-YAML
+        # What the server waits for: its database, and the services that start
+        # before it.
+        local deps=()
+        [ "$kind" = postgres ] && deps+=("db service_healthy")
+        for n in "${svcs[@]}"; do
+            b="SERVICE_${n//-/_}"
+            local st_var="${b}_START" h_var="${b}_HEALTH"
+            [ "${!st_var}" = before ] || continue
+            if [ -n "${!h_var:-}" ]; then deps+=("$n service_healthy"); else deps+=("$n service_started"); fi
+        done
+        if [ ${#deps[@]} -gt 0 ]; then
+            echo "    depends_on:"
+            for e in "${deps[@]}"; do
+                echo "      ${e% *}:"
+                echo "        condition: ${e#* }"
+            done
         fi
-        for n in "${procs[@]}"; do
-            b="PROCESS_${n//-/_}"
-            local cmd_var="${b}_COMMAND" rep_var="${b}_REPLICAS"
+        for n in "${svcs[@]}"; do
+            b="SERVICE_${n//-/_}"
+            local img_var="${b}_IMAGE" cmd_var="${b}_COMMAND" rep_var="${b}_REPLICAS"
+            local st_var="${b}_START" h_var="${b}_HEALTH" gpu_var="${b}_GPU"
             local -n penv="${b}_ENV"
             local pe=() kv
             for kv in "${penv[@]}"; do
@@ -272,21 +265,34 @@ YAML
             done
             echo
             echo "  $n:"
-            echo "    extends:"
-            echo "      file: ${SCRIPTS_DIR:?}/docker-compose.yml"
-            echo "      service: server"
-            echo "    image: $image"
-            echo "    pull_policy: never"
-            echo "    build: !reset null"
-            echo "    container_name: !reset null"
-            echo "    ports: !reset []"
+            if [ -n "${!img_var:-}" ]; then
+                # A published image, run as it is, with its own settings only.
+                echo "    image: ${!img_var}"
+                echo "    restart: unless-stopped"
+            else
+                echo "    extends:"
+                echo "      file: ${SCRIPTS_DIR:?}/docker-compose.yml"
+                echo "      service: server"
+                echo "    image: $image"
+                echo "    pull_policy: never"
+                echo "    build: !reset null"
+                echo "    container_name: !reset null"
+                echo "    ports: !reset []"
+            fi
             echo "    healthcheck:"
-            echo "      disable: true"
+            if [ -n "${!h_var:-}" ]; then
+                echo "      test: [\"CMD-SHELL\", $(yaml_list "${!h_var}" | sed 's/^\[//; s/\]$//')]"
+                echo "      interval: 10s"
+                echo "      timeout: 5s"
+                echo "      retries: 5"
+                echo "      start_period: 10s"
+            else
+                echo "      disable: true"
+            fi
             # shellcheck disable=SC2086  # the command line, split into words
-            echo "    command: $(yaml_list ${!cmd_var})"
+            [ -n "${!cmd_var:-}" ] && echo "    command: $(yaml_list ${!cmd_var})"
             echo "    deploy:"
             echo "      replicas: ${!rep_var}"
-            local gpu_var="${b}_GPU"
             if [ "${!gpu_var:-}" = true ]; then
                 echo "      resources:"
                 echo "        reservations:"
@@ -297,10 +303,19 @@ YAML
                 echo "    labels:"
                 echo "      server_hosting.gpu: \"true\""
             fi
-            echo "    depends_on:"
-            echo "      server:"
-            echo "        condition: service_healthy"
-            shared "${pe[@]}"
+            if [ "${!st_var}" = after ]; then
+                echo "    depends_on:"
+                echo "      server:"
+                echo "        condition: service_healthy"
+            fi
+            if [ -n "${!img_var:-}" ]; then
+                if [ ${#pe[@]} -gt 0 ]; then
+                    echo "    environment:"
+                    for e in "${pe[@]}"; do echo "      $e"; done
+                fi
+            else
+                shared "${pe[@]}"
+            fi
             networks
             unset -n penv
         done
