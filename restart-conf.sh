@@ -122,6 +122,7 @@ echo "==> Restarting ${PROJECT} [${ENV}]"
 # deployment is never renamed out from under itself.
 STACK_NAME=""
 [ -n "${STACK_PREFIX:-}" ] && STACK_NAME="${STACK_PREFIX}_${PROJECT}_${ENV}"
+[ -z "$STACK_NAME" ] && [ -n "${IMAGE_PREBUILT:-}" ] && STACK_NAME="${PROJECT}_${ENV}"
 
 # Secrets go to restart.sh in its environment, never on its command line (#25).
 [ -n "$BOOTSTRAP_PASSWORD" ] && export DEPLOY_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD"

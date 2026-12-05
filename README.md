@@ -271,8 +271,9 @@ compute_url  = <server_url>
   may.
 
 **`[mounts]`** — host directories mounted into the server and every process:
-`<label> = <host path>:<container path>[:ro]`. The host path starts at `/` or
-`~`; a deploy stops if it is missing rather than let docker create it empty.
+`<label> = <host path>:<container path>[:ro]`. The host path starts at `/`,
+`~`, or `./` for a directory beside the product config; a deploy stops if it
+is missing rather than let docker create it empty.
 
 ```ini
 [mounts]
@@ -291,6 +292,18 @@ it (`http://server:8000`).
   stack. It must provide `git`, `curl`, `ca-certificates` and `uv`, and may set
   `UV_PYTHON` and the like in `ENV`; the build context is empty.
 - `apt = pkg pkg` — packages added on top of the template as a layer of its own.
+
+Or a published image, run as it is — a message broker, say:
+
+- `prebuilt = eclipse-mosquitto:2`, `version = 2.0.0` (stands in for the
+  server's `VERSION`), `port = 1883` (the image's port, published on the
+  environment's), and optionally `health = <shell command>` (without one, the
+  deploy waits for it to run).
+- No repository, branch, template, build, entrypoint or database:
+  `[product] git_url` and the environments' `branch`/`ref` are left out,
+  `[server]` takes only `network` and `shared`, and there are no processes. It
+  gets no server secrets and none of the server's mounts, only `[mounts]`; a
+  mount may name a directory beside the product config (`./broker:/config:ro`).
 
 Each recipe gets its own tag, `server_hosting_base:<hash of what it adds>`, so
 products that share one share the image; the default recipe's tag is still the

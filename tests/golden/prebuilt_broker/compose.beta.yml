@@ -1,0 +1,48 @@
+name: broker_beta
+services:
+  server:
+    container_name: broker_beta_server
+    environment:
+      CORS_ALLOWED_ORIGINS: ""
+      ENVIRONMENT: production
+      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
+      PACKAGE_NAME: ""
+      PROJECT_NAME: broker
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - nc -z localhost 1883
+      timeout: 5s
+      interval: 10s
+      retries: 5
+      start_period: 10s
+    image: eclipse-mosquitto:2
+    labels:
+      server_hosting.alias: broker
+    networks:
+      default: {}
+      shared:
+        aliases:
+          - broker
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 1883
+        published: "9072"
+        protocol: tcp
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: @SCRIPTS@/tests/fixtures/prebuilt_broker/broker
+        target: /mosquitto/config
+        read_only: true
+        bind:
+          create_host_path: true
+networks:
+  default:
+    name: broker_beta_default
+  shared:
+    name: server_hosting
+    external: true

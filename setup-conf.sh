@@ -119,7 +119,8 @@ DEFAULT_ENVS="dev"
 #   [mounts]            host directories mounted into the server and its
 #                       processes: <label> = <host path>:<container path>[:ro]
 #   [image]             the template: template = <Dockerfile beside this
-#                       file>, apt = packages added on top
+#                       file>, apt = packages added on top; or a published
+#                       image run as it is: prebuilt, version, port, health
 #
 # A leading @ means "read from pass" — which the deploy tooling already treats
 # as the signal to mount the value as a secret file rather than an environment
@@ -161,6 +162,8 @@ parse_product_conf() {
 
 # env_ref <env> — what that environment deploys. dev says `ref`, the rest `branch`.
 env_ref() {
+    # A prebuilt image is not built from a repository, so it tracks no ref.
+    [ -n "${IMAGE_PREBUILT:-}" ] && return 0
     if [ "$1" = dev ]; then pc "env.$1" ref; else pc "env.$1" branch; fi
 }
 
@@ -247,9 +250,36 @@ for k in ${PC_KEYS[server]:-}; do
         *) echo "ERROR: $DEFAULTS_FILE: [server] $k is not a known setting (${SERVER_KEYS# })" >&2; exit 1 ;;
     esac
 done
-DATABASE_KIND="$(pc server database postgres)"
+# [image] prebuilt: a published image run as it is (a message broker), not a
+# server built from a repository. Most of what follows does not apply to it.
+IMAGE_PREBUILT="$(pc image prebuilt '')"
+if [ -n "$IMAGE_PREBUILT" ]; then
+    DATABASE_KIND="$(pc server database none)"
+    [ "$DATABASE_KIND" = none ] || { echo "ERROR: $DEFAULTS_FILE: [image] prebuilt runs no database of ours; [server] database must be none" >&2; exit 1; }
+    for _k in extras app migrate bootstrap setup; do
+        [ -z "${PC[server.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [server] $_k does not apply to [image] prebuilt" >&2; exit 1; }
+    done
+    for _k in template apt; do
+        [ -z "${PC[image.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [image] $_k does not apply to [image] prebuilt" >&2; exit 1; }
+    done
+    for _s in "${PC_SECTIONS[@]}"; do
+        case "$_s" in process.*) echo "ERROR: $DEFAULTS_FILE: [$_s]: [image] prebuilt runs one process, its own" >&2; exit 1 ;; esac
+    done
+    # Its version stands in for the server's VERSION, which there is no
+    # repository to read from.
+    IMAGE_VERSION="$(pc image version)"
+    IMAGE_PORT="$(pc image port)"
+    case "$IMAGE_PORT" in ''|*[!0-9]*) echo "ERROR: $DEFAULTS_FILE: [image] port must be the image's port, a number: '$IMAGE_PORT'" >&2; exit 1 ;; esac
+    IMAGE_HEALTH="$(pc image health '')"
+else
+    DATABASE_KIND="$(pc server database postgres)"
+    for _k in version port health; do
+        [ -z "${PC[image.$_k]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [image] $_k is for [image] prebuilt only" >&2; exit 1; }
+    done
+fi
 case "$DATABASE_KIND" in
     postgres|sqlite) ;;
+    none) [ -n "$IMAGE_PREBUILT" ] || { echo "ERROR: $DEFAULTS_FILE: [server] database = none is for [image] prebuilt only" >&2; exit 1; } ;;
     *) echo "ERROR: $DEFAULTS_FILE: [server] database must be postgres or sqlite, not '$DATABASE_KIND'" >&2; exit 1 ;;
 esac
 
@@ -268,6 +298,7 @@ conf_safe() {
     esac
 }
 for _k in app migrate bootstrap setup; do conf_safe "[server] $_k" "$(pc server "$_k" '')"; done
+for _k in prebuilt health; do conf_safe "[image] $_k" "$(pc image "$_k" '')"; done
 
 # Placeholders in a process's settings, as native_deploy has them, filled with
 # what they are inside the container: <data> the data directory, <server_url>
@@ -293,14 +324,20 @@ case "$SERVER_NETWORK" in ''|own|shared|client) ;; *) echo "ERROR: $DEFAULTS_FIL
 [ "$SERVER_NETWORK" = own ] && SERVER_NETWORK=""
 
 # [mounts]: <label> = <host path>:<container path>[:ro]. A host path starts at
-# / or ~ (this host's home); the container path is absolute and not one the
-# tooling mounts itself.
+# / or ~ (this host's home), or at ./ for a directory kept beside the product
+# config (a broker's configuration); the container path is absolute and not
+# one the tooling mounts itself.
 MOUNTS=()
 for _k in ${PC_KEYS[mounts]:-}; do
     _m="${PC[mounts.$_k]}"
     conf_safe "[mounts] $_k" "$_m"
     IFS=: read -r _h _c _o _x <<<"$_m"
-    case "$_h" in "~"|"~/"*) _h="$HOME${_h#\~}" ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the host path must start with / or ~: $_m" >&2; exit 1 ;; esac
+    case "$_h" in
+        "~"|"~/"*) _h="$HOME${_h#\~}" ;;
+        /*) ;;
+        ./*) _h="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/${_h#./}" ;;
+        *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the host path must start with /, ~ or ./: $_m" >&2; exit 1 ;;
+    esac
     case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the container path must be absolute: $_m" >&2; exit 1 ;; esac
     case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the only option is ro: $_m" >&2; exit 1 ;; esac
     [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
@@ -337,7 +374,7 @@ case "$SERVER_EXTRAS" in *[!a-z0-9,_-]*) echo "ERROR: $DEFAULTS_FILE: [server] e
 
 # [image]: the template the deploy image is built FROM. A product template is a
 # Dockerfile kept beside the product config; its path is written absolute.
-IMAGE_KEYS=" template apt "
+IMAGE_KEYS=" template apt prebuilt version port health "
 for k in ${PC_KEYS[image]:-}; do
     case "$IMAGE_KEYS" in
         *" $k "*) ;;
@@ -353,13 +390,18 @@ IMAGE_APT="$(pc image apt '')"
 case "$IMAGE_APT" in *[!a-z0-9.+:\ -]*) echo "ERROR: $DEFAULTS_FILE: [image] apt must be package names, got '$IMAGE_APT'" >&2; exit 1 ;; esac
 
 PRODUCT_PROJECT="$(pc product project)"
-PRODUCT_GIT_URL="$(pc product git_url)"
+if [ -n "$IMAGE_PREBUILT" ]; then
+    PRODUCT_GIT_URL="$(pc product git_url '')"
+else
+    PRODUCT_GIT_URL="$(pc product git_url)"
+fi
 PRODUCT_STACK_PREFIX="$(pc product company_id '')"
 
 # The image is built by cloning over http(s), with the token handed to git by
 # an askpass helper. An ssh URL would need a key inside the build.
 case "$PRODUCT_GIT_URL" in
     https://*|http://*) ;;
+    '') ;;   # only a prebuilt image may have none (above)
     *) echo "ERROR: $DEFAULTS_FILE: [product] git_url must be an https:// (or http://) URL, got: $PRODUCT_GIT_URL" >&2; exit 1 ;;
 esac
 
@@ -371,8 +413,12 @@ PRODUCT_CONF_NAME="host_${PRODUCT_PROJECT}_server.conf"
 # turns out to be half-configured.
 for e in "${KNOWN_ENVS[@]}"; do
     # prod and beta must track a branch so they can move forward; only dev may
-    # be pinned to a tag or a commit, so only dev takes a `ref`.
-    if [ "$e" = dev ]; then
+    # be pinned to a tag or a commit, so only dev takes a `ref`. A prebuilt
+    # image tracks neither.
+    if [ -n "$IMAGE_PREBUILT" ]; then
+        { [ -z "${PC[env.$e.ref]+x}" ] && [ -z "${PC[env.$e.branch]+x}" ]; } \
+            || { echo "ERROR: $DEFAULTS_FILE: [env.$e]: a prebuilt image takes no branch or ref" >&2; exit 1; }
+    elif [ "$e" = dev ]; then
         [ -n "${PC[env.$e.ref]+x}" ] || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] ref" >&2; exit 1; }
     else
         [ -n "${PC[env.$e.branch]+x}" ] || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] branch" >&2; exit 1; }
@@ -563,6 +609,11 @@ render_conf() {
     [ -n "$SERVER_EXTRAS" ] && echo "SERVER_EXTRAS=\"$SERVER_EXTRAS\""
     [ -n "$IMAGE_TEMPLATE" ] && echo "IMAGE_TEMPLATE=\"$IMAGE_TEMPLATE\""
     [ -n "$IMAGE_APT" ] && echo "IMAGE_APT=\"$IMAGE_APT\""
+    if [ -n "$IMAGE_PREBUILT" ]; then
+        echo "IMAGE_PREBUILT=\"$IMAGE_PREBUILT\""
+        echo "IMAGE_PORT=\"$IMAGE_PORT\""
+        [ -n "$IMAGE_HEALTH" ] && echo "IMAGE_HEALTH=\"$IMAGE_HEALTH\""
+    fi
     [ -n "$SERVER_APP" ] && echo "SERVER_APP=\"$(container_value "$SERVER_APP")\""
     [ -n "$SERVER_MIGRATE" ] && echo "SERVER_MIGRATE=\"$(container_value "$SERVER_MIGRATE")\""
     [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""
@@ -695,6 +746,11 @@ resolve_answers 0
 echo "==> Reading the server's config-schema version"
 TARGET_VERSION=""
 for e in "${CHOSEN[@]}"; do
+    if [ -n "$IMAGE_PREBUILT" ]; then
+        TARGET_VERSION="$IMAGE_VERSION"
+        echo "    ${ENV_LABEL[$e]:-$e}: $IMAGE_PREBUILT -> $IMAGE_VERSION ([image] version)"
+        continue
+    fi
     _ref="$(env_ref "$e")"
     _v="$(fetch_server_version "$PRODUCT_GIT_URL" "$_ref" "$(env_token "$e")")" || {
         echo "ERROR: could not read VERSION from $PRODUCT_GIT_URL at '$_ref' (${ENV_LABEL[$e]:-$e})" >&2
@@ -782,6 +838,7 @@ for name in ${PC_KEYS[server_env]:-}; do
     [ "${PC[server_env.$name]}" = "REPLACE_ME" ] && UNSET_VALUES+=("[server_env] $name")
 done
 for e in "${CHOSEN[@]}"; do
+    [ -n "$IMAGE_PREBUILT" ] && break
     [ -n "$(env_ref "$e")" ] || UNSET_VALUES+=("[env.$e] branch")
 done
 if [ ${#UNSET_VALUES[@]} -gt 0 ]; then
