@@ -143,6 +143,7 @@ CUSTOM_DATA_DIR=""
 CUSTOM_PORT=""
 ALLOWED_WEBSITES=""
 EXTRA_ENV_NAMES=""
+SERVICE_PORTS=""
 EXTRA_SECRET_ENV_NAMES=""
 RENDER_ONLY=false
 DATABASE_KIND=postgres
@@ -310,6 +311,11 @@ while [ $# -gt 0 ]; do
             ;;
         --allowed-websites=*)
             ALLOWED_WEBSITES="${1#*=}"
+            ;;
+        # name=port ...: the host port of each service that publishes one.
+        --service-ports)
+            shift
+            SERVICE_PORTS="$1"
             ;;
         --extra-env-names)
             shift
@@ -554,6 +560,7 @@ ENVIRONMENT=$ENVIRONMENT
 REPO_BRANCH=$REPO_BRANCH
 ALLOWED_WEBSITES=$ALLOWED_WEBSITES
 DATABASE_KIND=$DATABASE_KIND
+SERVICE_PORTS="$SERVICE_PORTS"
 EOF
 chmod 600 "$DEPLOY_CONFIG"
 

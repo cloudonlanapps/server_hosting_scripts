@@ -11,7 +11,7 @@
 #   Reads what the server runs and the services beside it from the conf
 #   setup-conf.sh wrote, into SERVER_APP / SERVER_MIGRATE / SERVER_BOOTSTRAP /
 #   SERVER_SETUP, SERVICES and SERVICE_<name>_IMAGE / _COMMAND / _START /
-#   _HEALTH / _REPLICAS / _GPU / _MOUNTS / _ENV, and what is mounted: MOUNTS
+#   _HEALTH / _REPLICAS / _GPU / _MOUNTS / _PORT / _ENV, and what is mounted: MOUNTS
 #   and SHARED_MODE.
 #   Sourced in a subshell, so nothing else in the conf reaches the caller.
 load_shape() {
@@ -26,7 +26,7 @@ load_shape() {
             for n in "${SERVICES[@]}"; do
                 b="SERVICE_${n//-/_}"
                 declare -p "${b}_START" "${b}_REPLICAS" "${b}_ENV" || exit 1
-                for f in IMAGE COMMAND HEALTH GPU MOUNTS; do
+                for f in IMAGE COMMAND HEALTH GPU MOUNTS PORT; do
                     [ -n "$(eval "echo \${${b}_$f+x}")" ] && declare -p "${b}_$f"
                 done
             done
@@ -226,7 +226,7 @@ YAML
         for n in "${svcs[@]}"; do
             b="SERVICE_${n//-/_}"
             local img_var="${b}_IMAGE" cmd_var="${b}_COMMAND" rep_var="${b}_REPLICAS"
-            local st_var="${b}_START" h_var="${b}_HEALTH" gpu_var="${b}_GPU"
+            local st_var="${b}_START" h_var="${b}_HEALTH" gpu_var="${b}_GPU" port_var="${b}_PORT"
             local -n penv="${b}_ENV"
             local pe=() kv
             for kv in "${penv[@]}"; do
@@ -251,7 +251,17 @@ YAML
                 else
                     echo "    container_name: !reset null"
                 fi
-                echo "    ports: !reset []"
+                [ -n "${!port_var:-}" ] || echo "    ports: !reset []"
+            fi
+            # A service with a port: published on its host port for this
+            # environment (SERVICE_PORTS, name=port ...), on every interface,
+            # for there is nothing in front of it.
+            if [ -n "${!port_var:-}" ]; then
+                local hp="" sp
+                for sp in ${SERVICE_PORTS:-}; do [ "${sp%%=*}" = "$n" ] && hp="${sp#*=}"; done
+                [ -n "$hp" ] || { echo "ERROR: service $n has a port but no host port for this environment" >&2; return 1; }
+                echo "    ports: !override"
+                echo "      - \"$hp:${!port_var}\""
             fi
             echo "    healthcheck:"
             if [ -n "${!h_var:-}" ]; then
