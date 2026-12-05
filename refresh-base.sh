@@ -29,6 +29,15 @@ set -euo pipefail
 #                           use instead of downloading it from GitHub (or
 #                           IMAGEMAGICK_APPIMAGE). Checked against the same
 #                           SHA-256, so a wrong file fails the build.
+#   --template FILE         A product's own template, used instead of
+#                           Dockerfile.base ([image] template). It must provide
+#                           git, curl, ca-certificates and uv; the deploy image
+#                           is built FROM it like any template.
+#   --apt "PKG ..."         Packages added on top of the template ([image] apt),
+#                           as a layer of their own.
+#
+# A product template or apt packages get a tag of their own, from the hash of
+# what they add: the default recipe's tag stays the hash of Dockerfile.base.
 
 cd "$(dirname "$0")"
 
@@ -36,6 +45,8 @@ MODE=refresh
 MIRROR="${DEBIAN_MIRROR:-}"
 SECURITY_MIRROR="${DEBIAN_SECURITY_MIRROR:-}"
 IMAGEMAGICK="${IMAGEMAGICK_APPIMAGE:-}"
+TEMPLATE=""
+APT=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -44,15 +55,30 @@ while [ $# -gt 0 ]; do
         --mirror) shift; MIRROR="${1:?--mirror needs a URL}" ;;
         --security-mirror) shift; SECURITY_MIRROR="${1:?--security-mirror needs a URL}" ;;
         --imagemagick) shift; IMAGEMAGICK="${1:?--imagemagick needs a file}" ;;
+        --template) shift; TEMPLATE="${1:?--template needs a file}" ;;
+        --apt) shift; APT="${1:-}" ;;
         -h|--help) sed -n '4,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "ERROR: unknown argument: $1" >&2; exit 1 ;;
     esac
     shift
 done
 
-HASH="$(sha256sum Dockerfile.base | cut -c1-12)"
-[ ${#HASH} -eq 12 ] || { echo "ERROR: could not hash Dockerfile.base" >&2; exit 1; }
-TAG="server_hosting_base:$HASH"
+RECIPE=Dockerfile.base
+if [ -n "$TEMPLATE" ]; then
+    [ -f "$TEMPLATE" ] || { echo "ERROR: --template: no such file: $TEMPLATE" >&2; exit 1; }
+    RECIPE="$TEMPLATE"
+fi
+HASH="$(sha256sum "$RECIPE" | cut -c1-12)"
+[ ${#HASH} -eq 12 ] || { echo "ERROR: could not hash $RECIPE" >&2; exit 1; }
+BASE_TAG="server_hosting_base:$HASH"
+TAG="$BASE_TAG"
+# The apt layer is named for the template under it and the sorted package
+# list, so the same packages on the same template are built once per host.
+APT="$(printf '%s\n' $APT | sort -u | tr '\n' ' ')"; APT="${APT% }"
+if [ -n "$APT" ]; then
+    case "$APT" in *[!a-z0-9.+:\ -]*) echo "ERROR: --apt: not a package list: $APT" >&2; exit 1 ;; esac
+    TAG="server_hosting_base:$(printf '%s apt:%s' "$HASH" "$APT" | sha256sum | cut -c1-12)"
+fi
 
 if [ "$MODE" = print-tag ]; then
     echo "$TAG"
@@ -73,13 +99,20 @@ have_template() {
 
 if [ "$MODE" = check ]; then
     have_template || exit 1
-    BUILT="$(docker run --rm "$TAG" sed -n 's/^built: //p' /etc/server_hosting_base.txt)" \
-        || { echo "ERROR: could not read $TAG's build record" >&2; exit 2; }
+    if [ "$RECIPE" = Dockerfile.base ] && [ -z "$APT" ]; then
+        BUILT="$(docker run --rm "$TAG" sed -n 's/^built: //p' /etc/server_hosting_base.txt)" \
+            || { echo "ERROR: could not read $TAG's build record" >&2; exit 2; }
+    else
+        # A product template keeps no build record of ours; the image's own
+        # creation time says the same thing.
+        BUILT="$(docker image inspect --format '{{.Created}}' "$TAG")" \
+            || { echo "ERROR: could not read $TAG's creation time" >&2; exit 2; }
+    fi
     echo "$BUILT"
     exit 0
 fi
 
-echo "==> Building template $TAG from scratch"
+echo "==> Building template $BASE_TAG from scratch ($RECIPE)"
 [ -n "$MIRROR" ] && echo "    Debian mirror: $MIRROR"
 [ -n "$SECURITY_MIRROR" ] && echo "    Debian security mirror: $SECURITY_MIRROR"
 
@@ -95,8 +128,21 @@ fi
 docker build --pull --no-cache \
     --build-arg "DEBIAN_MIRROR=$MIRROR" \
     --build-arg "DEBIAN_SECURITY_MIRROR=$SECURITY_MIRROR" \
-    -f Dockerfile.base -t "$TAG" "$CONTEXT"
+    -f "$RECIPE" -t "$BASE_TAG" "$CONTEXT"
 
-echo "==> Template $TAG built:"
-docker run --rm "$TAG" sed -n '1,6s/^/    /p' /etc/server_hosting_base.txt
-echo "    (full package list: docker run --rm $TAG cat /etc/server_hosting_base.txt)"
+if [ "$RECIPE" = Dockerfile.base ]; then
+    echo "==> Template $BASE_TAG built:"
+    docker run --rm "$BASE_TAG" sed -n '1,6s/^/    /p' /etc/server_hosting_base.txt
+    echo "    (full package list: docker run --rm $BASE_TAG cat /etc/server_hosting_base.txt)"
+else
+    echo "==> Template $BASE_TAG built from $RECIPE"
+fi
+
+if [ -n "$APT" ]; then
+    echo "==> Adding packages on top: $APT"
+    # shellcheck disable=SC2086
+    printf 'FROM %s\nRUN apt-get update \\\n    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends %s \\\n    && rm -rf /var/lib/apt/lists/*\n' \
+        "$BASE_TAG" "$APT" > "$CONTEXT/Dockerfile.apt"
+    docker build --no-cache -f "$CONTEXT/Dockerfile.apt" -t "$TAG" "$CONTEXT"
+    echo "==> Template $TAG built ($BASE_TAG + $APT)"
+fi

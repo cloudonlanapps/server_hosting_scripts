@@ -8,8 +8,9 @@
 # from a later file but never take away.
 
 # write_core_override <path>
-#   Reads DATABASE_KIND (postgres|sqlite), and HAVE_SECRET_KEY /
-#   HAVE_BOOTSTRAP_PASSWORD (true|false): which secrets this deployment has.
+#   Reads DATABASE_KIND (postgres|sqlite), HAVE_SECRET_KEY /
+#   HAVE_BOOTSTRAP_PASSWORD (true|false): which secrets this deployment has,
+#   and UV_EXTRAS: the uv extras the image installs, if any.
 #
 #   postgres: the database service, the server waiting on it, and the
 #   postgres password. Written so that, merged with docker-compose.yml, it is
@@ -52,6 +53,11 @@ write_core_override() {
 YAML
         fi
         echo "  server:"
+        if [ -n "${UV_EXTRAS:-}" ]; then
+            echo "    build:"
+            echo "      args:"
+            echo "        UV_EXTRAS: \"$UV_EXTRAS\""
+        fi
         if [ ${#secrets[@]} -gt 0 ]; then
             echo "    secrets:"
             for s in "${secrets[@]}"; do echo "      - $s"; done

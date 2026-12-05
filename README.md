@@ -227,6 +227,21 @@ section of the same name, so one service is described the same way to both.
   needed only if the server signs tokens or seeds an admin; name them in
   `[env.<env>]` if it does. `just reset` and `just restore-backup` handle
   postgres only, and refuse a sqlite deployment.
+- `extras = a, b` — uv extras installed in the image (`uv sync --extra a
+  --extra b`).
+
+**`[image]`** — the template the deploy image is built `FROM`.
+
+- `template = server.Dockerfile` — a Dockerfile beside the product config, used
+  instead of `Dockerfile.base`: another distribution, a system Python, an ML
+  stack. It must provide `git`, `curl`, `ca-certificates` and `uv`, and may set
+  `UV_PYTHON` and the like in `ENV`; the build context is empty.
+- `apt = pkg pkg` — packages added on top of the template as a layer of its own.
+
+Each recipe gets its own tag, `server_hosting_base:<hash of what it adds>`, so
+products that share one share the image; the default recipe's tag is still the
+hash of `Dockerfile.base`. `just refresh-base` rebuilds the default template;
+a product's is rebuilt on the deploy that offers it.
 
 ## Commands once deployed
 
