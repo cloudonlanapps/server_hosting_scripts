@@ -252,6 +252,15 @@ ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FIL
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--server-container-name "${STACK_PREFIX}_${PROJECT}_server_${ENV}")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--container-names "${STACK_PREFIX}_${PROJECT}_%s_${ENV}")
 [ -n "${PACKAGE:-}" ] && ARGS+=(--package-name "$PACKAGE")
+# The host port of each service that publishes one, in this environment.
+SERVICE_PORTS=""
+for _s in ${SERVICES[@]+"${SERVICES[@]}"}; do
+    _cp="SERVICE_${_s//-/_}_PORT"; [ -n "${!_cp:-}" ] || continue
+    _hp="${ENV}_PORT_${_s//-/_}"
+    [ -n "${!_hp:-}" ] || { echo "ERROR: $CONF_FILE must define $_hp (service $_s publishes a port)"; exit 1; }
+    SERVICE_PORTS="${SERVICE_PORTS:+$SERVICE_PORTS }$_s=${!_hp}"
+done
+[ -n "$SERVICE_PORTS" ] && ARGS+=(--service-ports "$SERVICE_PORTS")
 [ ${#RENDER_ONLY_ARG[@]} -gt 0 ] && ARGS+=("${RENDER_ONLY_ARG[@]}")
 
 exec "$SCRIPT_DIR/deploy.sh" "${ARGS[@]}"

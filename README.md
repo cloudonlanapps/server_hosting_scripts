@@ -264,6 +264,13 @@ message broker), or the server's own image (a worker).
 - `mounts = ./broker:/mosquitto/config:ro` — on a published image, what it is
   given from the host, in `[mounts]`' form, space-separated. A service on the
   server's image has the server's `[mounts]`.
+- `port = 1883` — the port it listens on inside its container, published on a
+  host port of each environment's own: `port.<name>` in every `[env.<env>]`,
+  asked at setup beside the server's port. It listens on every interface,
+  in prod as in dev: nginx fronts the server's HTTP, and nothing fronts this.
+  Such a service runs once (one replica). In `[server_env]` values,
+  `<port.<name>>` is that environment's host port, so the server can tell
+  its callers where the service is.
 - `replicas` (default 1); `gpu = true` gives the service the host's GPU (an
   NVIDIA device reservation). A host runs one GPU service: such a service has
   one replica, a product has one, and a deploy stops while another
@@ -276,18 +283,28 @@ other by service name: the server is `server`, a broker `[service.broker]` is
 (below).
 
 ```ini
+[server_env]
+mqtt_url         = mqtt://broker:1883
+mqtt_public_port = <port.broker>
+
 [service.broker]
 image   = eclipse-mosquitto:2
 command = mosquitto -c /mosquitto/config/mosquitto.conf
 mounts  = ./broker:/mosquitto/config:ro
 start   = before
 health  = mosquitto_sub -t health -E
+port    = 1883
 
 [service.worker-ocr]
 command      = compute-worker
 replicas     = 2
 worker_tasks = ocr_tesseract,script_detect
 compute_url  = <server_url>
+
+[env.dev]
+ref         = main
+port        = 8041
+port.broker = 8042
 ```
 
 - `shared = ro | rw` — mount the directory every deployment on this host
@@ -328,7 +345,8 @@ models  = /srv/models:/models:ro
 Placeholders, in `[server]` commands, `[server_env]` values and service
 settings: `<data>` is the server's data directory (`/data`), `<shared>` the
 shared directory (`/shared`), `<server_url>` the server as the services reach
-it (`http://server:8000`).
+it (`http://server:8000`), and in `[server_env]` values `<port.<service>>` the
+host port of a service that publishes one, in each environment.
 
 **`[image]`** — the template the deploy image is built `FROM`.
 

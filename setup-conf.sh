@@ -108,7 +108,8 @@ DEFAULT_ENVS="dev"
 # Sections:
 #   [product]           identity
 #   [tooling]           which server_hosting_scripts build, and the version ref
-#   [env.<name>]        branch / port / websites for one environment
+#   [env.<name>]        branch / port / websites for one environment, and
+#                       port.<service> for a service that publishes one
 #   [server_env]        env passthrough for every environment
 #   [server_env.<name>] env passthrough for one environment only
 #   [server]            how the server runs: database_url = where its
@@ -172,7 +173,11 @@ env_ref() {
 # config should not have to carry. [product] name is the deployment's name for
 # people (a deploy script's prompt), not a server setting.
 INSTALLER_KEYS=" name company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key database_url "
-is_server_key() { case "$INSTALLER_KEYS" in *" $1 "*) return 1 ;; *) return 0 ;; esac; }
+# port.<service>: a service's host port in one environment, read here.
+is_server_key() {
+    case "$1" in port.*) return 1 ;; esac
+    case "$INSTALLER_KEYS" in *" $1 "*) return 1 ;; *) return 0 ;; esac
+}
 env_name() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
 # The bare pass path behind an @value, for the secrets this tooling reads
@@ -286,6 +291,21 @@ container_value() {
     printf '%s' "$v"
 }
 
+# svc_port_var <env> <service> — the host conf variable of that host port.
+svc_port_var() { printf '%s_PORT_%s' "$1" "${2//-/_}"; }
+
+# env_value <env> <value> — container_value, and <port.<service>> filled with
+# that service's host port in <env>. A placeholder naming no service with a
+# port is an error, not a literal left for the server to choke on.
+env_value() {
+    local e="$1" v; v="$(container_value "$2")"
+    local n pv
+    for n in "${PORTED_SERVICES[@]}"; do
+        pv="$(svc_port_var "$e" "$n")"; v="${v//<port.$n>/${!pv}}"
+    done
+    printf '%s' "$v"
+}
+
 # [server] shared = ro | rw: the directory every deployment on this host
 # shares, mounted at /shared (<shared>). One service publishes a file there, a
 # public key, that the others read: rw for it, ro for them.
@@ -383,9 +403,14 @@ done
 #   replicas how many (default 1); gpu = true gives it the host's GPU
 #   mounts   on a published image: what it is given from the host, in
 #            [mounts]' form, space-separated (its configuration, say)
+#   port     the port it listens on inside its container: it is published
+#            on a host port, port.<name> in each [env.<env>], on every
+#            interface (nginx fronts the server, and carries only HTTP).
+#            <port.<name>> in a [server_env] value is that host port.
 # Every other key is a setting for that service alone, upper-cased like the
 # server's. A service on a published image gets those and nothing else.
-SERVICE_NAMES=()
+valid_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+SERVICE_NAMES=(); PORTED_SERVICES=()
 for _s in "${PC_SECTIONS[@]}"; do
     case "$_s" in service.*) ;; *) continue ;; esac
     _n="${_s#service.}"
@@ -405,6 +430,11 @@ for _s in "${PC_SECTIONS[@]}"; do
             _gpu_svc="$_n" ;;
         *) echo "ERROR: $DEFAULTS_FILE: [$_s] gpu must be true or false, not '${PC[$_s.gpu]}'" >&2; exit 1 ;;
     esac
+    if [ -n "${PC[$_s.port]+x}" ]; then
+        valid_port "${PC[$_s.port]}" || { echo "ERROR: $DEFAULTS_FILE: [$_s] port must be a port number, got '${PC[$_s.port]}'" >&2; exit 1; }
+        [ "$_r" = 1 ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] a service with a port runs once (replicas = 1)" >&2; exit 1; }
+        PORTED_SERVICES+=("$_n")
+    fi
     if [ -n "${PC[$_s.mounts]+x}" ]; then
         [ -n "$_img" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] mounts: a service on the server's image has the server's [mounts]" >&2; exit 1; }
         declare -a "SERVICE_MOUNTS_${_n//-/_}=()"
@@ -415,6 +445,7 @@ for _s in "${PC_SECTIONS[@]}"; do
     fi
     for _k in ${PC_KEYS[$_s]:-}; do
         conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
+        case "${PC[$_s.$_k]}" in *'<port.'*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: <port.…> is a host port, for the server's settings ([server_env]); a service beside it reaches another by name" >&2; exit 1 ;; esac
         case "${PC[$_s.$_k]}" in @*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: a service takes no secrets of its own; one on the server's image has the server's" >&2; exit 1 ;; esac
     done
     SERVICE_NAMES+=("$_n")
@@ -467,12 +498,35 @@ for e in "${KNOWN_ENVS[@]}"; do
         [ -n "${PC[env.$e.ref]+x}" ] && { echo "ERROR: [env.$e] uses 'ref'; only dev may be pinned to a tag or commit. Use 'branch'." >&2; exit 1; }
     fi
     [ -n "${PC[env.$e.port]+x}" ]   || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] port" >&2; exit 1; }
+    for _k in ${PC_KEYS[env.$e]:-}; do
+        case "$_k" in port.*) ;; *) continue ;; esac
+        case " ${PORTED_SERVICES[*]} " in
+            *" ${_k#port.} "*) valid_port "${PC[env.$e.$_k]}" || { echo "ERROR: $DEFAULTS_FILE: [env.$e] $_k must be a port number, got '${PC[env.$e.$_k]}'" >&2; exit 1; } ;;
+            *) echo "ERROR: $DEFAULTS_FILE: [env.$e] $_k, but [service.${_k#port.}] has no port" >&2; exit 1 ;;
+        esac
+    done
+    for _n in "${PORTED_SERVICES[@]}"; do
+        [ -n "${PC[env.$e.port.$_n]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [service.$_n] has a port, so [env.$e] needs port.$_n" >&2; exit 1; }
+    done
     if [ "$DATABASE_KIND" != postgres ] && [ -n "${PC[env.$e.postgres_password]+x}" ]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] postgres_password, but database_url names the database ($DATABASE_KIND)" >&2; exit 1
     fi
     if [ -n "${PC[env.$e.git_token]:-}" ] && [ -n "${PC[env.$e.github_token]:-}" ]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] sets both git_token and github_token; keep git_token" >&2; exit 1
     fi
+done
+
+# <port.<name>> must name a service with a port: checked here, so a typo is
+# refused before anything is asked rather than reaching the server as text.
+for _s in server_env $(for e in "${KNOWN_ENVS[@]}"; do echo "server_env.$e"; done); do
+    for _k in ${PC_KEYS[$_s]:-}; do
+        _v="${PC[$_s.$_k]}"
+        while [[ "$_v" == *'<port.'* ]]; do
+            _v="${_v#*<port.}"; _n="${_v%%>*}"
+            case " ${PORTED_SERVICES[*]} " in *" $_n "*) ;; *)
+                echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: <port.$_n> names no service with a port" >&2; exit 1 ;; esac
+        done
+    done
 done
 
 CONF="$DIR/$PRODUCT_CONF_NAME"
@@ -593,6 +647,12 @@ resolve_answers() {
         OLD_PORT[$e]="${!pv:-}"
         [ -n "${!pv:-}" ] || printf -v "$pv" '%s' "$(pc "env.$e" port)"
         [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"   # ask() honours ASSUME_YES
+        for _n in "${PORTED_SERVICES[@]}"; do
+            pv="$(svc_port_var "$e" "$_n")"
+            [ -n "${!pv:-}" ] || printf -v "$pv" '%s' "$(pc "env.$e" "port.$_n")"
+            [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}, service $_n"
+            valid_port "${!pv}" || { echo "ERROR: $pv must be a port number, got '${!pv}'" >&2; exit 1; }
+        done
     done
     return 0
 }
@@ -660,6 +720,7 @@ render_conf() {
             [ -n "${PC[service.$_n.health]:-}" ] && echo "${_v}_HEALTH=\"${PC[service.$_n.health]}\""
             echo "${_v}_REPLICAS=\"${PC[service.$_n.replicas]:-1}\""
             [ "${PC[service.$_n.gpu]:-false}" = true ] && echo "${_v}_GPU=\"true\""
+            [ -n "${PC[service.$_n.port]:-}" ] && echo "${_v}_PORT=\"${PC[service.$_n.port]}\""
             if [ -n "${PC[service.$_n.mounts]+x}" ]; then
                 _mv="SERVICE_MOUNTS_${_n//-/_}[@]"
                 echo "${_v}_MOUNTS=("
@@ -668,7 +729,7 @@ render_conf() {
             fi
             echo "${_v}_ENV=("
             for _k in ${PC_KEYS[service.$_n]}; do
-                case "$_k" in image|command|start|health|replicas|gpu|mounts) continue ;; esac
+                case "$_k" in image|command|start|health|replicas|gpu|mounts|port) continue ;; esac
                 echo "    \"$(env_name "$_k")=$(container_value "${PC[service.$_n.$_k]}")\""
             done
             echo ")"
@@ -690,6 +751,9 @@ render_conf() {
         pv="${e}_PORT"; _sites="$(pc "env.$e" websites '')"
         echo "${e}_GIT_BRANCH=\"$(env_ref "$e")\""
         echo "${e}_PORT=\"${!pv}\""
+        for _n in "${PORTED_SERVICES[@]}"; do
+            _spv="$(svc_port_var "$e" "$_n")"; echo "$_spv=\"${!_spv}\""
+        done
         [ -n "$_sites" ] && echo "${e}_ALLOWED_WEBSITES=\"$_sites\""
         # The API's own public name, for nginx and its certificate. It is the
         # host the server already declares as its base URL, so there is no
@@ -735,6 +799,7 @@ render_conf() {
     # [server_env] is passthrough and nothing else, so every key in it goes to
     # the server, even one named like a setting the installer reads elsewhere.
     for k in ${PC_KEYS[server_env]:-}; do
+        case "${PC[server_env.$k]}" in *'<port.'*) continue ;; esac   # per environment, below
         echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$k]}")\""
     done
     # Set from one value so nginx and the server cannot disagree about it.
@@ -751,8 +816,12 @@ render_conf() {
                 echo "    \"$(env_name "$k")=${PC[$sect.$k]}\""
             done
         done
+        for k in ${PC_KEYS[server_env]:-}; do
+            case "${PC[server_env.$k]}" in *'<port.'*) ;; *) continue ;; esac
+            echo "    \"$(env_name "$k")=$(env_value "$e" "${PC[server_env.$k]}")\""
+        done
         for k in ${PC_KEYS[server_env.$e]:-}; do
-            echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$e.$k]}")\""
+            echo "    \"$(env_name "$k")=$(env_value "$e" "${PC[server_env.$e.$k]}")\""
         done
         echo ")"
     done
@@ -896,6 +965,10 @@ for e in "${CHOSEN[@]}"; do
     pv="${e}_PORT"; _sites="$(pc "env.$e" websites '')"
     printf '      %-5s port=%s branch=%s%s\n' "$e" "${!pv}" "$(env_ref "$e")" \
         "$([ -n "$_sites" ] && printf ' sites=%s' "$_sites")"
+    for _n in "${PORTED_SERVICES[@]}"; do
+        _spv="$(svc_port_var "$e" "$_n")"
+        printf '            %s port=%s\n' "$_n" "${!_spv}"
+    done
 done
 echo
 if [ "$ASSUME_YES" != 1 ] && tty_ok; then
