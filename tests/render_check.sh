@@ -11,7 +11,9 @@
 # is a regression in a deployment that did not ask for anything new.
 #
 # Usage:
-#   tests/render_check.sh [--update]                     the fixtures in tests/fixtures
+#   tests/render_check.sh [--update]                     the fixtures in tests/fixtures,
+#                                                        and the configs in tests/bad
+#                                                        that must be refused
 #   tests/render_check.sh [--update] --golden DIR CONF   any product config, goldens in DIR
 #
 # The second form checks a real product's config without copying it here.
@@ -112,6 +114,27 @@ for conf in "${CONFS[@]}"; do
         check "$gdir/compose.$e.yml" "$run/compose.$e.yml"
     done
 done
+
+# Configs that must be refused. Each names, on its first line, text the error
+# must contain:   # expect: unknown section [server-env]
+# Only with the fixtures: a real product's config is never expected to fail.
+if [ -z "$GOLDEN" ] && [ "$UPDATE" = 0 ]; then
+    for bad in "$HERE"/bad/*.conf; do
+        [ -e "$bad" ] || continue
+        expect="$(sed -n '1s/^# expect: //p' "$bad")"
+        [ -n "$expect" ] || { echo "  FAIL $(basename "$bad"): no '# expect:' line"; FAILED=1; continue; }
+        run="$WORK/bad.$(basename "$bad" .conf)"; mkdir -p "$run/home" "$run/dir"
+        if HOME="$run/home" PATH="$WORK/bin:$PATH" SETUP_CONF_TEST_HOOK="$WORK/hook.sh" \
+                "$SCRIPTS/setup-conf.sh" --yes --defaults "$bad" --dir "$run/dir" \
+                </dev/null > "$run/log" 2>&1; then
+            echo "  FAIL $(basename "$bad"): accepted, but must be refused"; FAILED=1
+        elif grep -qF -- "$expect" "$run/log"; then
+            echo "  ok   refused $(basename "$bad")"
+        else
+            echo "  FAIL $(basename "$bad"): refused without '$expect':"; sed 's/^/       /' "$run/log"; FAILED=1
+        fi
+    done
+fi
 
 if [ "$UPDATE" = 1 ]; then echo "goldens written"; exit 0; fi
 [ "$FAILED" = 0 ] && echo "render check passed" || { echo "render check FAILED"; exit 1; }
