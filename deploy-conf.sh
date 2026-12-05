@@ -230,6 +230,10 @@ ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FIL
 [ -n "${SERVER_EXTRAS:-}" ] && ARGS+=(--extras "$SERVER_EXTRAS")
 [ -n "${IMAGE_TEMPLATE:-}" ] && ARGS+=(--template "$IMAGE_TEMPLATE")
 [ -n "${IMAGE_APT:-}" ] && ARGS+=(--apt "$IMAGE_APT")
+# The directory every deployment on this host shares, as native_deploy has one
+# per machine: a service used by every environment (one compute per host)
+# publishes there once.
+[ -n "${SHARED_MODE:-}" ] && ARGS+=(--shared-dir "$HOME/.local/share/server_hosting_shared")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
 [ -n "$PORT" ] && ARGS+=(--port "$PORT")
