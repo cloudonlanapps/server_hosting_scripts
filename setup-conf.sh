@@ -516,6 +516,8 @@ resolve_answers() {
         _choices="$(env_labels "${KNOWN_ENVS[*]}")"; _choices="${_choices// / | }"
         _default="$(env_labels "$SELECTED_ENVS")"
         echo > /dev/tty
+        echo "Which environments will this host run? Each is a deployment of its own," > /dev/tty
+        echo "with its own version and port. Type them as shown, in capitals." > /dev/tty
         printf '%s [%s]: ' "$_choices" "$_default" > /dev/tty
         read -r _answer < /dev/tty || true
         SELECTED_ENVS="${_answer:-$_default}"
