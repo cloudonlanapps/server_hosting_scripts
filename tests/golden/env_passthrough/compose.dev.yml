@@ -48,7 +48,6 @@ services:
       ENVIRONMENT: development
       LEARNING_LANGUAGE: mar
       LOG_LEVEL: debug
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       PACKAGE_NAME: ""
       PORT: "8000"
       POSTGRES_DB: passthrough

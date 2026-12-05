@@ -20,7 +20,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: production
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       MIGRATE_CMD: jobs-migrate
       MQTT_URL: mqtt://broker:1883
       PACKAGE_NAME: ""
@@ -85,7 +84,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: production
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       MQTT_URL: mqtt://broker:1883
       PACKAGE_NAME: ""
       PROJECT_NAME: jobs
@@ -145,7 +143,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: production
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       MQTT_URL: mqtt://broker:1883
       PACKAGE_NAME: ""
       PROJECT_NAME: jobs

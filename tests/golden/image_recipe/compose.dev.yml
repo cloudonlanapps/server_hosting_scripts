@@ -19,7 +19,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: development
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       PACKAGE_NAME: ""
       PROJECT_NAME: recipe
       STATIC_DIR: /data/static
