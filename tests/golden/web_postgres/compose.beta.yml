@@ -1,0 +1,127 @@
+name: acme_product_webapp_beta
+services:
+  db:
+    container_name: acme_product_webapp_postgres_beta
+    environment:
+      POSTGRES_DB: webapp
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_USER: webapp
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U webapp
+      timeout: 5s
+      interval: 10s
+      retries: 5
+    image: postgres:16-alpine
+    networks:
+      default: null
+    restart: unless-stopped
+    secrets:
+      - source: postgres_password
+        target: /run/secrets/postgres_password
+    volumes:
+      - type: bind
+        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_beta/db
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: true
+  server:
+    build:
+      context: @SCRIPTS@
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: server_hosting_base:148c77930778
+        DEPLOY_ID: ""
+        GIT_URL: https://git.example.org/acme/webapp_server.git
+        REPO_BRANCH: beta_release
+        UV_OFFLINE: ""
+      secrets:
+        - source: gh_token
+    container_name: acme_product_webapp_server_beta
+    depends_on:
+      db:
+        condition: service_healthy
+        required: true
+    environment:
+      API_DOCS_ENABLED: "false"
+      CLUB_NAME: Example Club
+      CORS_ALLOWED_ORIGINS: https://beta-app.example.org
+      DEFAULT_COUNTRY_CODE: "91"
+      EMAIL_FROM_BROADCAST: noreply@example.org
+      EMAIL_FROM_TRANSACTIONAL: admin@example.org
+      EMAIL_PROVIDER: console
+      ENVIRONMENT: production
+      FEATURE_FLAG_ENABLED: "true"
+      LOGIN_URL: https://beta-app.example.org
+      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
+      PACKAGE_NAME: ""
+      POSTGRES_DB: webapp
+      POSTGRES_USER: webapp
+      PROJECT_NAME: webapp
+      SERVER_BASE_URL: https://beta-api.example.org
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8000
+        published: "9002"
+        protocol: tcp
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: secret_key
+        target: /run/secrets/secret_key
+      - source: bootstrap_password
+        target: /run/secrets/bootstrap_password
+      - source: postgres_password
+        target: /run/secrets/postgres_password
+      - source: encryption_key
+        target: /run/secrets/encryption_key
+    volumes:
+      - type: bind
+        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_beta/uploads
+        target: /data/uploads
+        bind:
+          create_host_path: true
+      - type: bind
+        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_beta/static
+        target: /data/static
+        bind:
+          create_host_path: true
+networks:
+  default:
+    name: acme_product_webapp_beta_default
+secrets:
+  bootstrap_password:
+    name: acme_product_webapp_beta_bootstrap_password
+    environment: BOOTSTRAP_PASSWORD
+  database_url:
+    name: acme_product_webapp_beta_database_url
+    environment: DATABASE_URL
+  encryption_key:
+    name: acme_product_webapp_beta_encryption_key
+    environment: ENCRYPTION_KEY
+  gh_token:
+    name: acme_product_webapp_beta_gh_token
+    environment: GITHUB_TOKEN
+  postgres_password:
+    name: acme_product_webapp_beta_postgres_password
+    environment: POSTGRES_PASSWORD
+  secret_key:
+    name: acme_product_webapp_beta_secret_key
+    environment: SECRET_KEY
