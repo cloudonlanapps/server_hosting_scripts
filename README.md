@@ -8,6 +8,9 @@ this repo and generates a conf and a justfile.
 
 - **Docker**, with the current user in the `docker` group:
   `groups | grep docker` — fix with `sudo usermod -aG docker $USER && newgrp docker`
+- **BuildKit** (the buildx plugin), which the images are built with: `docker buildx version`.
+  Ubuntu's `docker.io` comes without it: `sudo apt install docker-buildx`
+  (`docker-buildx-plugin` with Docker's own `docker-ce`). A deploy checks for it first.
 - **git**, **just** (1.19+, for `import`), and **`pass`** with a working gpg-agent
 - For a private server repo: a fine-grained PAT with **Contents: Read**
 
