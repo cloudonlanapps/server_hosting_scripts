@@ -241,6 +241,10 @@ with the server's settings, secrets and mounts. `command` (required) and
 upper-cased. It starts once the server is healthy, so after the migrations, and
 has no port of its own. A process takes no secrets of its own.
 
+`gpu = true` gives a process the host's GPU (an NVIDIA device reservation). A
+host runs one GPU process: such a process has one replica, a product has one
+such process, and a deploy stops while another deployment's GPU process runs.
+
 ```ini
 [process.worker-ocr]
 command      = compute-worker
@@ -255,6 +259,16 @@ compute_url  = <server_url>
   file, such as a public key: `rw` for the one that writes it, `ro` for those
   that read it. One host-wide directory, because the services that publish
   there (an auth service, one compute per host) serve every environment.
+
+- `network = own | shared` (default `own`) — `shared` also joins the network
+  every deployment on the host shares (`server_hosting`, created by the first
+  deploy that needs it), where the server answers to the project's name (and
+  the same with `-` for `_`): another deployment, of any environment, reaches
+  it at `http://<project>:8000`. Since the name is the project's, such a
+  service runs once per host, in one environment; a deploy stops while
+  another stack holds the name. `client` joins the same network to call the
+  services there, answering to no name, so every environment of a product
+  may.
 
 **`[mounts]`** — host directories mounted into the server and every process:
 `<label> = <host path>:<container path>[:ro]`. The host path starts at `/` or

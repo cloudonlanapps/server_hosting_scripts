@@ -234,6 +234,9 @@ ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FIL
 # per machine: a service used by every environment (one compute per host)
 # publishes there once.
 [ -n "${SHARED_MODE:-}" ] && ARGS+=(--shared-dir "$HOME/.local/share/server_hosting_shared")
+# The network every deployment on this host shares, one per host for the same
+# reason as the directory.
+[ -n "${SERVER_NETWORK:-}" ] && ARGS+=(--shared-network "server_hosting")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
 [ -n "$PORT" ] && ARGS+=(--port "$PORT")

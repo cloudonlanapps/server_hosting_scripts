@@ -144,6 +144,7 @@ UV_EXTRAS=""
 REFRESH_ARGS=()
 HOST_CONF=""
 SHARED_DIR=""
+SHARED_NETWORK=""
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -238,6 +239,11 @@ while [ $# -gt 0 ]; do
         --shared-dir)
             shift
             SHARED_DIR="$1"
+            ;;
+        # This environment's shared network ([server] network = shared).
+        --shared-network)
+            shift
+            SHARED_NETWORK="$1"
             ;;
         --template)
             shift
@@ -551,7 +557,15 @@ if [ -n "$HOST_CONF" ]; then
     load_shape "$HOST_CONF" || exit 1
 fi
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR SHARED_DIR
+NETWORK_ALIASES="$(network_aliases "$PROJECT_NAME")"
+export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK NETWORK_ALIASES PROJECT_NAME
+if [ -n "${SERVER_NETWORK:-}" ] && [ -z "$SHARED_NETWORK" ]; then
+    echo "ERROR: [server] network = shared, but no --shared-network was given"; exit 1
+fi
+HAS_GPU=false
+for _p in "${PROCESSES[@]}"; do
+    _g="PROCESS_${_p//-/_}_GPU"; [ "${!_g:-}" = true ] && HAS_GPU=true
+done
 if [ -n "${SHARED_MODE:-}" ]; then
     [ -n "$SHARED_DIR" ] || { echo "ERROR: [server] shared is set, but no --shared-dir was given"; exit 1; }
     mkdir -p "$SHARED_DIR"
@@ -615,6 +629,16 @@ case "$BASE_STATUS" in
         ;;
 esac
 export BASE_IMAGE
+
+# Before anything is built or stopped: the shared network exists, and no other
+# deployment holds this host's GPU.
+if [ -n "$SHARED_NETWORK" ]; then
+    ensure_network "$SHARED_NETWORK" || exit 1
+    if [ "${SERVER_NETWORK:-}" = shared ]; then
+        check_alias_free "$PROJECT_NAME" "$COMPOSE_PROJECT_NAME" || exit 1
+    fi
+fi
+if [ "$HAS_GPU" = true ]; then check_gpu_free "$COMPOSE_PROJECT_NAME" || exit 1; fi
 
 # A deploy takes the stack down, rebuilds the image and brings it back, so on a
 # live environment it is an outage. Say so and ask, when there is something

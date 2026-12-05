@@ -113,6 +113,10 @@ while [ $# -gt 0 ]; do
             shift
             SHARED_DIR="$1"
             ;;
+        --shared-network)
+            shift
+            SHARED_NETWORK="$1"
+            ;;
         --stack-name)
             shift
             STACK_NAME="$1"
@@ -250,7 +254,9 @@ if [ -n "${HOST_CONF:-}" ]; then
     load_shape "$HOST_CONF" || exit 1
 fi
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR SHARED_DIR
+NETWORK_ALIASES="$(network_aliases "$PROJECT_NAME")"
+export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK NETWORK_ALIASES PROJECT_NAME
+if [ -n "${SHARED_NETWORK:-}" ]; then ensure_network "$SHARED_NETWORK" || exit 1; fi
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
 export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD

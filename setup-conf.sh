@@ -240,7 +240,7 @@ done
 
 # [server] says how the server runs. Its keys are the ones native_deploy reads
 # from a conf of the same name, so a service is described the same way to both.
-SERVER_KEYS=" database extras app migrate bootstrap setup shared "
+SERVER_KEYS=" database extras app migrate bootstrap setup shared network "
 for k in ${PC_KEYS[server]:-}; do
     case "$SERVER_KEYS" in
         *" $k "*) ;;
@@ -284,6 +284,14 @@ container_value() {
 SHARED_MODE="$(pc server shared '')"
 case "$SHARED_MODE" in ''|ro|rw) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] shared must be ro or rw, not '$SHARED_MODE'" >&2; exit 1 ;; esac
 
+# [server] network = shared: join the network every deployment on this host
+# shares, reachable there by the project's name from any environment.
+SERVER_NETWORK="$(pc server network '')"
+# client: join it to reach the services there, answering to no name, so any
+# number of deployments (every environment of one product) may.
+case "$SERVER_NETWORK" in ''|own|shared|client) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] network must be own, shared or client, not '$SERVER_NETWORK'" >&2; exit 1 ;; esac
+[ "$SERVER_NETWORK" = own ] && SERVER_NETWORK=""
+
 # [mounts]: <label> = <host path>:<container path>[:ro]. A host path starts at
 # / or ~ (this host's home); the container path is absolute and not one the
 # tooling mounts itself.
@@ -307,6 +315,16 @@ for _s in "${PC_SECTIONS[@]}"; do
     [ -n "${PC[$_s.command]:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] must set command" >&2; exit 1; }
     _r="${PC[$_s.replicas]:-1}"
     case "$_r" in ''|*[!0-9]*|0) echo "ERROR: $DEFAULTS_FILE: [$_s] replicas must be a whole number from 1, got '$_r'" >&2; exit 1 ;; esac
+    # gpu = true: the process gets this host's GPU. One GPU process per host,
+    # so one replica of one process at most.
+    case "${PC[$_s.gpu]:-false}" in
+        false) ;;
+        true)
+            [ "$_r" = 1 ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] a gpu process runs once (replicas = 1)" >&2; exit 1; }
+            [ -z "${_gpu_proc:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] and [process.$_gpu_proc] both want the GPU; a host runs one GPU process" >&2; exit 1; }
+            _gpu_proc="${_s#process.}" ;;
+        *) echo "ERROR: $DEFAULTS_FILE: [$_s] gpu must be true or false, not '${PC[$_s.gpu]}'" >&2; exit 1 ;;
+    esac
     for _k in ${PC_KEYS[$_s]:-}; do
         conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
         case "${PC[$_s.$_k]}" in @*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: a process takes no secrets of its own; it has the server's" >&2; exit 1 ;; esac
@@ -550,6 +568,7 @@ render_conf() {
     [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""
     [ -n "$SERVER_SETUP" ] && echo "SERVER_SETUP=\"$(container_value "$SERVER_SETUP")\""
     [ -n "$SHARED_MODE" ] && echo "SHARED_MODE=\"$SHARED_MODE\""
+    [ -n "$SERVER_NETWORK" ] && echo "SERVER_NETWORK=\"$SERVER_NETWORK\""
     if [ ${#MOUNTS[@]} -gt 0 ]; then
         echo "MOUNTS=("
         for _m in "${MOUNTS[@]}"; do echo "    \"$_m\""; done
@@ -564,9 +583,10 @@ render_conf() {
             _v="PROCESS_${_n//-/_}"
             echo "${_v}_COMMAND=\"$(container_value "${PC[process.$_n.command]}")\""
             echo "${_v}_REPLICAS=\"${PC[process.$_n.replicas]:-1}\""
+            [ "${PC[process.$_n.gpu]:-false}" = true ] && echo "${_v}_GPU=\"true\""
             echo "${_v}_ENV=("
             for _k in ${PC_KEYS[process.$_n]}; do
-                case "$_k" in command|replicas) continue ;; esac
+                case "$_k" in command|replicas|gpu) continue ;; esac
                 echo "    \"$(env_name "$_k")=$(container_value "${PC[process.$_n.$_k]}")\""
             done
             echo ")"
