@@ -19,7 +19,6 @@ services:
       DATABASE_KIND: sqlite
       ENVIRONMENT: development
       JOBS_URL: http://cl_jobs:8000
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       PACKAGE_NAME: ""
       PROJECT_NAME: caller
       STATIC_DIR: /data/static

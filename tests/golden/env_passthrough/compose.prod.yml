@@ -47,7 +47,6 @@ services:
       CORS_ALLOWED_ORIGINS: https://app.example.org
       ENVIRONMENT: production
       LEARNING_LANGUAGE: mar
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       PACKAGE_NAME: ""
       PORT: "8000"
       POSTGRES_DB: passthrough

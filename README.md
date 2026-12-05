@@ -130,7 +130,7 @@ prod_EXTRA_ENV=("${_IDENTITY_ENV[@]}" "${_PROD_SECRETS[@]}")
 precedence over `security.conf`:
 
 ```bash
-NGINX_CLIENT_MAX_BODY_SIZE="60M"     # must exceed the server's upload limit
+NGINX_CLIENT_MAX_BODY_SIZE="60M"     # set from [server] max_upload_mb in a product config
 NGINX_AUTH_PATH="/v1/auth/"          # where the auth limit applies
 NGINX_API_PATH="/v1/"                # where the api limit applies
 NGINX_PUBLIC_WRITE_PATH="/v1/public/contact"     # optional; exact match, 429
@@ -228,6 +228,11 @@ section of the same name, so one service is described the same way to both.
   needed only if the server signs tokens or seeds an admin; name them in
   `[env.<env>]` if it does. `just reset` and `just restore-backup` handle
   postgres only, and refuse a sqlite deployment.
+- `max_upload_mb = 50` — the largest upload the server takes, in MB: given to
+  the server as `MAX_VIDEO_UPLOAD_SIZE_MB` and to nginx as its body limit (5 MB
+  above, for the request's envelope), so the two cannot disagree. A product
+  setting, never asked at deploy time. Left out, the server gets no such
+  setting and nginx keeps its default.
 - `extras = a, b` — uv extras installed in the image (`uv sync --extra a
   --extra b`).
 - `app`, `migrate`, `bootstrap`, `setup` — what the server container runs:

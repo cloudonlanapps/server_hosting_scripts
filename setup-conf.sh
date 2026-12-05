@@ -232,8 +232,9 @@ done
 
 # [nginx] is for nginx alone: each key becomes NGINX_<KEY> in the host conf,
 # where setup-nginx.sh and audit-security.sh read it over security.conf. None
-# of it reaches the server. The upload size is not one of them: it is asked,
-# and one answer sets both nginx and the server so they cannot disagree.
+# of it reaches the server. The upload size is not one of them: it is
+# [server] max_upload_mb, which sets both nginx and the server so they cannot
+# disagree.
 NGINX_KEYS=" auth_path api_path rate_api api_burst public_write_path rate_public_write public_write_burst "
 for k in ${PC_KEYS[nginx]:-}; do
     case "$NGINX_KEYS" in
@@ -244,7 +245,7 @@ done
 
 # [server] says how the server runs. Its keys are the ones native_deploy reads
 # from a conf of the same name, so a service is described the same way to both.
-SERVER_KEYS=" database extras app migrate bootstrap setup shared network "
+SERVER_KEYS=" database extras app migrate bootstrap setup shared network max_upload_mb "
 for k in ${PC_KEYS[server]:-}; do
     case "$SERVER_KEYS" in
         *" $k "*) ;;
@@ -290,6 +291,16 @@ SERVER_APP="$(pc server app '')"
 SERVER_MIGRATE="$(pc server migrate '')"
 SERVER_BOOTSTRAP="$(pc server bootstrap '')"
 SERVER_SETUP="$(pc server setup '')"
+
+# [server] max_upload_mb: the largest upload the server takes, in MB. One number
+# for nginx and the server: nginx must not sit below what the server accepts.
+# A product decision, so it is read here and never asked. Absent, the server
+# takes no such setting and nginx keeps its own default.
+MAX_UPLOAD_MB="$(pc server max_upload_mb '')"
+case "$MAX_UPLOAD_MB" in
+    '') ;;
+    *[!0-9]*|0) echo "ERROR: $DEFAULTS_FILE: [server] max_upload_mb must be a whole number of MB, got '$MAX_UPLOAD_MB'" >&2; exit 1 ;;
+esac
 
 # conf_safe <where> <value> — a value written into the conf between double
 # quotes, which a quote, a $ or a backquote would break out of.
@@ -499,7 +510,6 @@ vminor() { printf '%s' "$1" | cut -d. -f1-2; }
 declare -A OLD_PORT
 resolve_answers() {
     local ask_them="$1" e pv _v
-    MAX_UPLOAD_MB="${MAX_UPLOAD_MB:-}"
 
     # On a re-run the current conf is the default; on a fresh install the
     # product says which environments a new host serves. Not defaulted here:
@@ -554,22 +564,6 @@ resolve_answers() {
         [ -n "${!pv:-}" ] || printf -v "$pv" '%s' "$(pc "env.$e" port)"
         [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"   # ask() honours ASSUME_YES
     done
-
-    # One number for both nginx and the server. The server's own default is 50
-    # (a 50 MB video); nginx must not sit below whatever the server accepts, and
-    # two numbers that can disagree is the failure this avoids.
-    MAX_UPLOAD_MB="${MAX_UPLOAD_MB:-${NGINX_CLIENT_MAX_BODY_SIZE:-}}"; MAX_UPLOAD_MB="${MAX_UPLOAD_MB%M}"
-    MAX_UPLOAD_MB="${MAX_UPLOAD_MB:-50}"
-    if [ "$ask_them" = 1 ]; then
-        ask MAX_UPLOAD_MB "Maximum upload size in MB"
-        case "$MAX_UPLOAD_MB" in
-            ''|*[!0-9]*) echo "ERROR: upload size must be a whole number of MB, got '$MAX_UPLOAD_MB'" >&2; exit 1 ;;
-        esac
-        if [ "$MAX_UPLOAD_MB" -lt 50 ]; then
-            echo "    note: below the server's default of 50, so videos between"
-            echo "          ${MAX_UPLOAD_MB}MB and 50MB will be refused."
-        fi
-    fi
     return 0
 }
 
@@ -649,7 +643,7 @@ render_conf() {
     # nginx caps the whole request, which is the file plus its multipart
     # envelope, so it sits a little above the file limit the server enforces.
     # Equal numbers would 413 an upload of exactly the permitted size.
-    echo "NGINX_CLIENT_MAX_BODY_SIZE=\"$((MAX_UPLOAD_MB + 5))M\""
+    [ -n "$MAX_UPLOAD_MB" ] && echo "NGINX_CLIENT_MAX_BODY_SIZE=\"$((MAX_UPLOAD_MB + 5))M\""
     for k in ${PC_KEYS[nginx]:-}; do
         echo "NGINX_$(env_name "$k")=\"${PC[nginx.$k]}\""
     done
@@ -701,8 +695,8 @@ render_conf() {
     for k in ${PC_KEYS[server_env]:-}; do
         echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$k]}")\""
     done
-    # Set from one answer so nginx and the server cannot disagree about it.
-    echo "    \"MAX_VIDEO_UPLOAD_SIZE_MB=$MAX_UPLOAD_MB\""
+    # Set from one value so nginx and the server cannot disagree about it.
+    [ -n "$MAX_UPLOAD_MB" ] && echo "    \"MAX_VIDEO_UPLOAD_SIZE_MB=$MAX_UPLOAD_MB\""
     echo ")"
     echo
     for e in "${CHOSEN[@]}"; do
