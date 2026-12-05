@@ -11,8 +11,8 @@
 #   Reads what the server runs and the services beside it from the conf
 #   setup-conf.sh wrote, into SERVER_APP / SERVER_MIGRATE / SERVER_BOOTSTRAP /
 #   SERVER_SETUP, SERVICES and SERVICE_<name>_IMAGE / _COMMAND / _START /
-#   _HEALTH / _REPLICAS / _GPU / _ENV, and what is mounted: MOUNTS and
-#   SHARED_MODE.
+#   _HEALTH / _REPLICAS / _GPU / _MOUNTS / _ENV, and what is mounted: MOUNTS
+#   and SHARED_MODE.
 #   Sourced in a subshell, so nothing else in the conf reaches the caller.
 load_shape() {
     local out
@@ -26,7 +26,7 @@ load_shape() {
             for n in "${SERVICES[@]}"; do
                 b="SERVICE_${n//-/_}"
                 declare -p "${b}_START" "${b}_REPLICAS" "${b}_ENV" || exit 1
-                for f in IMAGE COMMAND HEALTH GPU; do
+                for f in IMAGE COMMAND HEALTH GPU MOUNTS; do
                     [ -n "$(eval "echo \${${b}_$f+x}")" ] && declare -p "${b}_$f"
                 done
             done
@@ -312,6 +312,11 @@ YAML
                 if [ ${#pe[@]} -gt 0 ]; then
                     echo "    environment:"
                     for e in "${pe[@]}"; do echo "      $e"; done
+                fi
+                local mnt_var="${b}_MOUNTS[@]" m
+                if [ -n "$(eval "echo \${${b}_MOUNTS+x}")" ]; then
+                    echo "    volumes:"
+                    for m in "${!mnt_var}"; do echo "      - $m"; done
                 fi
             else
                 shared "${pe[@]}"

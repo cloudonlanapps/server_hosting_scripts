@@ -591,9 +591,15 @@ fi
 # A mount whose host directory is missing would be created empty by docker,
 # and the server would start on nothing. Say so instead. (Not for a render,
 # which may run anywhere.)
-if [ "$RENDER_ONLY" = false ] && [ -n "${MOUNTS+x}" ]; then
-    for _m in "${MOUNTS[@]}"; do
-        [ -d "${_m%%:*}" ] || { echo "ERROR: mount ${_m}: no directory ${_m%%:*} on this host"; exit 1; }
+if [ "$RENDER_ONLY" = false ]; then
+    _all_mounts=()
+    [ -n "${MOUNTS+x}" ] && _all_mounts+=("${MOUNTS[@]}")
+    for _s in "${SERVICES[@]}"; do
+        _mv="SERVICE_${_s//-/_}_MOUNTS"
+        if [ -n "$(eval "echo \${${_mv}+x}")" ]; then _mv="${_mv}[@]"; _all_mounts+=("${!_mv}"); fi
+    done
+    for _m in "${_all_mounts[@]}"; do
+        [ -e "${_m%%:*}" ] || { echo "ERROR: mount ${_m}: no ${_m%%:*} on this host"; exit 1; }
     done
 fi
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true

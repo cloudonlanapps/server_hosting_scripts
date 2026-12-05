@@ -261,6 +261,9 @@ message broker), or the server's own image (a worker).
   connects to at startup. `after`: it waits for the server to be healthy, so
   for the migrations; a worker.
 - `health = <shell command>` — succeeds once the service is ready.
+- `mounts = ./broker:/mosquitto/config:ro` — on a published image, what it is
+  given from the host, in `[mounts]`' form, space-separated. A service on the
+  server's image has the server's `[mounts]`.
 - `replicas` (default 1); `gpu = true` gives the service the host's GPU (an
   NVIDIA device reservation). A host runs one GPU service: such a service has
   one replica, a product has one, and a deploy stops while another
@@ -274,7 +277,8 @@ other by name: the server is `server`, a broker `[service.broker]` is
 ```ini
 [service.broker]
 image   = eclipse-mosquitto:2
-command = mosquitto -c /mosquitto-no-auth.conf
+command = mosquitto -c /mosquitto/config/mosquitto.conf
+mounts  = ./broker:/mosquitto/config:ro
 start   = before
 health  = mosquitto_sub -t health -E
 

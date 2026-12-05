@@ -351,21 +351,27 @@ case "$SERVER_NETWORK" in ''|own|shared|client) ;; *) echo "ERROR: $DEFAULTS_FIL
 # / or ~ (this host's home), or at ./ for a directory kept beside the product
 # config (a broker's configuration); the container path is absolute and not
 # one the tooling mounts itself.
-MOUNTS=()
-for _k in ${PC_KEYS[mounts]:-}; do
-    _m="${PC[mounts.$_k]}"
-    conf_safe "[mounts] $_k" "$_m"
+# mount_spec <where> <spec> — checks one, and sets MOUNT_SPEC to it with the
+# host path made absolute.
+mount_spec() {
+    local where="$1" _m="$2" _h _c _o _x
+    conf_safe "$where" "$_m"
     IFS=: read -r _h _c _o _x <<<"$_m"
     case "$_h" in
         "~"|"~/"*) _h="$HOME${_h#\~}" ;;
         /*) ;;
         ./*) _h="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/${_h#./}" ;;
-        *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the host path must start with /, ~ or ./: $_m" >&2; exit 1 ;;
+        *) echo "ERROR: $DEFAULTS_FILE: $where: the host path must start with /, ~ or ./: $_m" >&2; exit 1 ;;
     esac
-    case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the container path must be absolute: $_m" >&2; exit 1 ;; esac
-    case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: the only option is ro: $_m" >&2; exit 1 ;; esac
-    [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: [mounts] $_k: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
-    MOUNTS+=("$_h:$_c${_o:+:$_o}")
+    case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: $where: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the container path must be absolute: $_m" >&2; exit 1 ;; esac
+    case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the only option is ro: $_m" >&2; exit 1 ;; esac
+    [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: $where: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
+    MOUNT_SPEC="$_h:$_c${_o:+:$_o}"
+}
+MOUNTS=()
+for _k in ${PC_KEYS[mounts]:-}; do
+    mount_spec "[mounts] $_k" "${PC[mounts.$_k]}"
+    MOUNTS+=("$MOUNT_SPEC")
 done
 # [service.<name>]: a service beside the server.
 #   image    a published image (eclipse-mosquitto:2); without one, the
@@ -375,6 +381,8 @@ done
 #            check); after (default): it waits for the server to be healthy
 #   health   a shell command that succeeds once it is ready
 #   replicas how many (default 1); gpu = true gives it the host's GPU
+#   mounts   on a published image: what it is given from the host, in
+#            [mounts]' form, space-separated (its configuration, say)
 # Every other key is a setting for that service alone, upper-cased like the
 # server's. A service on a published image gets those and nothing else.
 SERVICE_NAMES=()
@@ -397,6 +405,14 @@ for _s in "${PC_SECTIONS[@]}"; do
             _gpu_svc="$_n" ;;
         *) echo "ERROR: $DEFAULTS_FILE: [$_s] gpu must be true or false, not '${PC[$_s.gpu]}'" >&2; exit 1 ;;
     esac
+    if [ -n "${PC[$_s.mounts]+x}" ]; then
+        [ -n "$_img" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] mounts: a service on the server's image has the server's [mounts]" >&2; exit 1; }
+        declare -a "SERVICE_MOUNTS_${_n//-/_}=()"
+        for _m in ${PC[$_s.mounts]}; do
+            mount_spec "[$_s] mounts" "$_m"
+            eval "SERVICE_MOUNTS_${_n//-/_}+=(\"\$MOUNT_SPEC\")"
+        done
+    fi
     for _k in ${PC_KEYS[$_s]:-}; do
         conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
         case "${PC[$_s.$_k]}" in @*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: a service takes no secrets of its own; one on the server's image has the server's" >&2; exit 1 ;; esac
@@ -644,9 +660,15 @@ render_conf() {
             [ -n "${PC[service.$_n.health]:-}" ] && echo "${_v}_HEALTH=\"${PC[service.$_n.health]}\""
             echo "${_v}_REPLICAS=\"${PC[service.$_n.replicas]:-1}\""
             [ "${PC[service.$_n.gpu]:-false}" = true ] && echo "${_v}_GPU=\"true\""
+            if [ -n "${PC[service.$_n.mounts]+x}" ]; then
+                _mv="SERVICE_MOUNTS_${_n//-/_}[@]"
+                echo "${_v}_MOUNTS=("
+                for _m in "${!_mv}"; do echo "    \"$_m\""; done
+                echo ")"
+            fi
             echo "${_v}_ENV=("
             for _k in ${PC_KEYS[service.$_n]}; do
-                case "$_k" in image|command|start|health|replicas|gpu) continue ;; esac
+                case "$_k" in image|command|start|health|replicas|gpu|mounts) continue ;; esac
                 echo "    \"$(env_name "$_k")=$(container_value "${PC[service.$_n.$_k]}")\""
             done
             echo ")"
