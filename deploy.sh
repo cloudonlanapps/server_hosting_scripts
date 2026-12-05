@@ -142,6 +142,7 @@ RENDER_ONLY=false
 DATABASE_KIND=postgres
 UV_EXTRAS=""
 REFRESH_ARGS=()
+HOST_CONF=""
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -225,6 +226,12 @@ while [ $# -gt 0 ]; do
         --extras)
             shift
             UV_EXTRAS="$1"
+            ;;
+        # The host conf setup-conf.sh wrote: what the server runs and the
+        # processes beside it are read from it (lib_compose.sh load_shape).
+        --host-conf)
+            shift
+            HOST_CONF="$1"
             ;;
         --template)
             shift
@@ -531,8 +538,14 @@ export REPO_BRANCH
 # (exported by deploy-conf.sh and inherited here); we only emit a names-only
 # compose override so compose forwards them into the container. No secret
 # value is written to disk.
-# The database, and the secrets this deployment has, come from the generated
-# core file (lib_compose.sh).
+# The database, the secrets this deployment has, what the server runs and the
+# processes beside it come from the generated core file (lib_compose.sh).
+PROCESSES=()
+if [ -n "$HOST_CONF" ]; then
+    load_shape "$HOST_CONF" || exit 1
+fi
+SCRIPTS_DIR="$(pwd)"
+export SCRIPTS_DIR
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
 export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS
@@ -540,7 +553,7 @@ CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
-write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES"
+write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${PROCESSES[*]}"
 if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
     [ -n "$EXTRA_ENV_NAMES" ] && echo "==> Extra env passed to container: $EXTRA_ENV_NAMES"
     [ -n "$EXTRA_SECRET_ENV_NAMES" ] && echo "==> Extra secrets mounted in container: $EXTRA_SECRET_ENV_NAMES"
@@ -695,6 +708,26 @@ wait_for_healthy() {
 # Wait for containers to become healthy
 if ! wait_for_healthy 120 3; then
     exit 1
+fi
+
+# The processes have no health check of their own; they start once the server
+# is healthy. Give them a moment, then say whether each is running as many
+# times as it should, and show the log of any that is not.
+if [ ${#PROCESSES[@]} -gt 0 ]; then
+    sleep 5
+    PROC_FAILED=0
+    for _p in "${PROCESSES[@]}"; do
+        _want_var="PROCESS_${_p//-/_}_REPLICAS"
+        _up="$(docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" ps --status running -q "$_p" | wc -l)"
+        if [ "$_up" -eq "${!_want_var}" ]; then
+            echo "==> Process $_p: $_up of ${!_want_var} running"
+        else
+            echo "ERROR: process $_p: $_up of ${!_want_var} running"
+            docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" logs --tail=20 "$_p"
+            PROC_FAILED=1
+        fi
+    done
+    [ "$PROC_FAILED" = 0 ] || exit 1
 fi
 
 echo ""

@@ -105,6 +105,10 @@ while [ $# -gt 0 ]; do
             shift
             GIT_BRANCH="$1"
             ;;
+        --host-conf)
+            shift
+            HOST_CONF="$1"
+            ;;
         --stack-name)
             shift
             STACK_NAME="$1"
@@ -237,6 +241,12 @@ export ENVIRONMENT
 
 # Generic extra-env passthrough (values already exported by restart-conf.sh and
 # inherited here). Emit the names-only override so compose forwards them.
+PROCESSES=()
+if [ -n "${HOST_CONF:-}" ]; then
+    load_shape "$HOST_CONF" || exit 1
+fi
+SCRIPTS_DIR="$(pwd)"
+export SCRIPTS_DIR
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
 export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD
@@ -244,7 +254,7 @@ CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
-write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES"
+write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${PROCESSES[*]}"
 [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 
 echo "==> Port: $PORT"

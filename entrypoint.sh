@@ -6,6 +6,21 @@ if [ -z "$PROJECT_NAME" ]; then
     exit 1
 fi
 
+# A process other than the server ([process.<name>] in the product config) is
+# started with its command as arguments. The server has already migrated the
+# database (each process waits for it to be healthy), so a process only runs.
+if [ $# -gt 0 ]; then
+    echo "==> Process: $*"
+    exec uv run --frozen --no-dev "$@"
+fi
+
+# What the server runs, as native_deploy names it. Unset, the defaults below
+# hold: alembic, <package>_bootstrap and <package>_server.main:app.
+# BOOTSTRAP_CMD=none skips the bootstrap; SETUP_CMD runs first, if set.
+MIGRATE_CMD="${MIGRATE_CMD:-alembic upgrade head}"
+NEED_PACKAGE=false
+{ [ -z "${APP_MODULE:-}" ] || [ -z "${BOOTSTRAP_CMD:-}" ]; } && NEED_PACKAGE=true
+
 # PACKAGE_NAME is the Python distribution this image actually installed, which
 # is not always the deployment's name. PROJECT_NAME names *this deployment* —
 # its stack, database, data directory and secrets — while the package is a
@@ -17,7 +32,7 @@ fi
 # in pyproject.toml, so the conf does not have to repeat it. An explicit
 # PACKAGE_NAME still wins, for a repo that does not follow the <name>_server
 # convention.
-if [ -z "${PACKAGE_NAME:-}" ]; then
+if [ "$NEED_PACKAGE" = true ] && [ -z "${PACKAGE_NAME:-}" ]; then
     PACKAGE_NAME="$(sed -n 's/^name *= *"\(.*\)"/\1/p' /app/pyproject.toml 2>/dev/null \
                     | head -1 | tr '-' '_' | sed 's/_server$//')"
 fi
@@ -26,14 +41,16 @@ fi
 # ran migrations successfully, then failed to find the bootstrap command and
 # restarted forever — a database migrated by a server that never serves, caught
 # only by the health check. Check up front and say so instead.
-if [ -z "$PACKAGE_NAME" ]; then
+if [ "$NEED_PACKAGE" = true ] && [ -z "$PACKAGE_NAME" ]; then
     echo "ERROR: could not determine the Python package name."
     echo "       Expected a [project] name in /app/pyproject.toml, e.g."
     echo '         name = "myproduct-server"   ->   package "myproduct"'
     echo "       Set PACKAGE_NAME explicitly if this repo does not follow that convention."
     exit 1
 fi
-if ! uv run --frozen --no-dev python -c \
+APP_MODULE="${APP_MODULE:-${PACKAGE_NAME}_server.main:app}"
+BOOTSTRAP_CMD="${BOOTSTRAP_CMD:-${PACKAGE_NAME}_bootstrap}"
+if [ "$BOOTSTRAP_CMD" = "${PACKAGE_NAME}_bootstrap" ] && ! uv run --frozen --no-dev python -c \
         "import shutil,sys; sys.exit(0 if shutil.which('${PACKAGE_NAME}_bootstrap') else 1)" \
         >/dev/null 2>&1; then
     echo "ERROR: no such command '${PACKAGE_NAME}_bootstrap' in this image."
@@ -41,7 +58,7 @@ if ! uv run --frozen --no-dev python -c \
     echo "       PACKAGE_NAME must be set to whatever it does ship."
     exit 1
 fi
-echo "==> Python package: $PACKAGE_NAME"
+[ "$NEED_PACKAGE" = true ] && echo "==> Python package: $PACKAGE_NAME"
 
 # Secrets arrive as tmpfs files under /run/secrets rather than as environment
 # entries, so they stay out of `docker inspect` and /proc/<pid>/environ. The
@@ -71,7 +88,7 @@ if [ "$DATABASE_KIND" = postgres ] && [ -z "$POSTGRES_PASSWORD" ]; then
     echo "ERROR: no postgres password: /run/secrets/postgres_password is absent and POSTGRES_PASSWORD is unset"
     exit 1
 fi
-if [ -z "$BOOTSTRAP_PASSWORD" ]; then
+if [ "$BOOTSTRAP_CMD" != none ] && [ -z "$BOOTSTRAP_PASSWORD" ]; then
     echo "ERROR: no bootstrap password: /run/secrets/bootstrap_password is absent and BOOTSTRAP_PASSWORD is unset"
     exit 1
 fi
@@ -102,8 +119,14 @@ fi
 # dev group — ruff, basedpyright, nodejs-wheel-binaries, ~80MB fetched before
 # the server can answer a request. On a cold start that is slow enough to fail
 # the deploy's health wait on a stack that is otherwise fine.
-echo "==> Running database migrations..."
-uv run --frozen --no-dev alembic upgrade head
+if [ -n "${SETUP_CMD:-}" ]; then
+    echo "==> Setup: $SETUP_CMD"
+    uv run --frozen --no-dev bash -c "$SETUP_CMD"
+fi
+
+echo "==> Running database migrations: $MIGRATE_CMD"
+# shellcheck disable=SC2086  # a command line, split into words as native_deploy does
+uv run --frozen --no-dev $MIGRATE_CMD
 
 # The password is still passed as an argument, so it is visible in this
 # container's own /proc/<pid>/cmdline for the life of the command. That is a
@@ -111,8 +134,11 @@ uv run --frozen --no-dev alembic upgrade head
 # container and was readable via `docker inspect` from the host), but it is not
 # nothing; closing it needs the bootstrap command to accept the value another
 # way, which is an application change.
-echo "==> Bootstrapping sudo user..."
-uv run --frozen --no-dev ${PACKAGE_NAME}_bootstrap "$BOOTSTRAP_PASSWORD"
+if [ "$BOOTSTRAP_CMD" != none ]; then
+    echo "==> Bootstrapping sudo user: $BOOTSTRAP_CMD"
+    # shellcheck disable=SC2086
+    uv run --frozen --no-dev $BOOTSTRAP_CMD "$BOOTSTRAP_PASSWORD"
+fi
 
-echo "==> Starting server..."
-exec uv run --frozen --no-dev uvicorn ${PACKAGE_NAME}_server.main:app --host 0.0.0.0 --port 8000
+echo "==> Starting server: $APP_MODULE"
+exec uv run --frozen --no-dev uvicorn "$APP_MODULE" --host 0.0.0.0 --port 8000
