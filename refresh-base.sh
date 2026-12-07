@@ -112,6 +112,10 @@ if [ "$MODE" = check ]; then
     exit 0
 fi
 
+# shellcheck source=lib_docker.sh
+source "./lib_docker.sh"
+require_buildkit || exit 1
+
 echo "==> Building template $BASE_TAG from scratch ($RECIPE)"
 [ -n "$MIRROR" ] && echo "    Debian mirror: $MIRROR"
 [ -n "$SECURITY_MIRROR" ] && echo "    Debian security mirror: $SECURITY_MIRROR"

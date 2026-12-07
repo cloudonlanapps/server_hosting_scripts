@@ -369,6 +369,10 @@ if [ "$RENDER_ONLY" = false ] && ! docker info &> /dev/null; then
     echo "    sudo usermod -aG docker \$USER && newgrp docker"
     exit 1
 fi
+# Before anything is built or stopped: a build without BuildKit fails halfway.
+# shellcheck source=lib_docker.sh
+source "./lib_docker.sh"
+if [ "$RENDER_ONLY" = false ]; then require_buildkit || exit 1; fi
 
 case "$DATABASE_KIND" in
     postgres) ;;
