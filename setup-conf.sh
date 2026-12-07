@@ -188,9 +188,9 @@ env_ref() {
 # Everything in the config is lowercase. These are the keys the installer reads
 # for itself; anything else in a section is passed to the server, upper-cased,
 # because that is what an environment variable looks like — a translation the
-# config should not have to carry. [product] name is the deployment's name for
-# people (a deploy script's prompt), not a server setting.
-INSTALLER_KEYS=" name company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key database_url "
+# config should not have to carry. The product's name for people is not here:
+# it is the server repo's PRODUCT_NAME, read for the deploy prompt.
+INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key database_url "
 # port.<service>: a service's host port in one environment, read here.
 is_server_key() {
     case "$1" in port.*) return 1 ;; esac
@@ -251,6 +251,15 @@ for _s in "${PC_SECTIONS[@]}"; do
         echo "              [service.<name>], <name> in lowercase, digits and '-', not server or db" >&2
         exit 1; }
 done
+
+# [product] name was the product's name for the deploy prompt. That name is now
+# the server repo's PRODUCT_NAME (#69); passed through, it would reach the
+# server as NAME.
+if [ -n "${PC[product.name]+x}" ]; then
+    echo "ERROR: $DEFAULTS_FILE: [product] name is no longer read. Remove it: the" >&2
+    echo "       product's name is the PRODUCT_NAME file in the server repo." >&2
+    exit 1
+fi
 
 # [nginx] is for nginx alone: each key becomes NGINX_<KEY> in the host conf,
 # where setup-nginx.sh and audit-security.sh read it over security.conf. None
@@ -570,9 +579,11 @@ ask() {  # ask VAR "Prompt" — the current value of VAR is the default
 # shellcheck source=lib_git.sh
 source "$SCRIPT_DIR/lib_git.sh"
 
-fetch_server_version() {  # <git-url> <ref> <token-pass-path>
-    local url="$1" ref="${2:-main}" tokpass="${3:-}" work token="" err out
-    # Any git host: a shallow fetch of the one ref, then VERSION read from it.
+# fetch_server_file <git-url> <ref> <token-pass-path> <file> — prints the file
+# at that ref. Returns 1 when the fetch fails, 2 when the ref has no such file.
+fetch_server_file() {
+    local url="$1" ref="$2" tokpass="${3:-}" file="$4" work token="" err out
+    # Any git host: a shallow fetch of the one ref, then the file read from it.
     if [ -n "$tokpass" ]; then
         if ! token="$(pass show "$(pass_of "$tokpass")" | head -1)" || [ -z "$token" ]; then
             echo "ERROR: could not read the git token from pass: $(pass_of "$tokpass")" >&2
@@ -585,9 +596,18 @@ fetch_server_version() {  # <git-url> <ref> <token-pass-path>
         echo "$err" | sed 's/^/    git: /' >&2
         rm -rf "$work"; return 1
     fi
-    out="$(git -C "$work" show FETCH_HEAD:VERSION 2>&1)" || {
+    out="$(git -C "$work" ls-tree --name-only FETCH_HEAD -- "$file" 2>&1)" || {
+        echo "    git: $out" >&2; rm -rf "$work"; return 1; }
+    [ "$out" = "$file" ] || { rm -rf "$work"; return 2; }
+    out="$(git -C "$work" show "FETCH_HEAD:$file" 2>&1)" || {
         echo "    git: $out" >&2; rm -rf "$work"; return 1; }
     rm -rf "$work"
+    printf '%s' "$out"
+}
+
+fetch_server_version() {  # <git-url> <ref> <token-pass-path>
+    local out
+    out="$(fetch_server_file "$1" "${2:-main}" "${3:-}" VERSION)" || return 1
     out="$(printf '%s' "$out" | tr -d '[:space:]')"
     [ -n "$out" ] || return 1
     printf '%s' "$out"
@@ -599,6 +619,34 @@ vminor() { printf '%s' "$1" | cut -d. -f1-2; }
 # version fetch can be stubbed without network or a token.
 # shellcheck disable=SC1090
 [ -n "${SETUP_CONF_TEST_HOOK:-}" ] && [ -f "$SETUP_CONF_TEST_HOOK" ] && source "$SETUP_CONF_TEST_HOOK"
+
+# ── Confirm the product ─────────────────────────────────────────────────────
+# Before any question, so a wrong config is caught before its questions are
+# answered. The name is the server repo's PRODUCT_NAME on main, the default
+# branch of every server repo; no environment is chosen yet, so the first token
+# any environment names is used. The club a club server is for comes from
+# [server_env] club_name. Under --yes nothing is asked and nothing is fetched.
+if [ "$ASSUME_YES" != 1 ] && tty_ok; then
+    _tok=""
+    for e in "${KNOWN_ENVS[@]}"; do _tok="$(env_token "$e")"; [ -z "$_tok" ] || break; done
+    echo "==> Reading the product's name from $PRODUCT_GIT_URL (main)"
+    _rc=0; PRODUCT_DISPLAY_NAME="$(fetch_server_file "$PRODUCT_GIT_URL" main "$_tok" PRODUCT_NAME)" || _rc=$?
+    case "$_rc" in
+        0) PRODUCT_DISPLAY_NAME="$(printf '%s' "$PRODUCT_DISPLAY_NAME" | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+           [ -n "$PRODUCT_DISPLAY_NAME" ] || {
+               echo "ERROR: PRODUCT_NAME on main in $PRODUCT_GIT_URL is empty" >&2; exit 1; } ;;
+        2) echo "ERROR: $PRODUCT_GIT_URL has no PRODUCT_NAME on main." >&2
+           echo "       Every server repo names its product there, beside VERSION." >&2
+           exit 1 ;;
+        *) echo "ERROR: could not read PRODUCT_NAME from $PRODUCT_GIT_URL at main" >&2; exit 1 ;;
+    esac
+    _club="$(pc server_env club_name '')"
+    echo > /dev/tty
+    printf 'Deploy `%s`%s from %s? [Y/n]: ' "$PRODUCT_DISPLAY_NAME" \
+        "$([ -n "$_club" ] && printf ' of %s' "$_club")" "$DEFAULTS_FILE" > /dev/tty
+    read -r _go < /dev/tty || true
+    case "${_go:-Y}" in [nN]*) echo "Aborted."; exit 1 ;; esac
+fi
 
 # ── Resolving the answers ───────────────────────────────────────────────────
 # Two things are decided per machine: which environments this host serves, and
