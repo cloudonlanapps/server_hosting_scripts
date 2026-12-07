@@ -65,6 +65,24 @@ done
 mkdir -p "$DIR"
 DIR="$(cd "$DIR" && pwd)"
 
+# The deployment directory holds what this tooling puts there and nothing else.
+# Anything more means --dir names some other directory, and writing a conf and
+# a justfile into it would mix a deployment into someone's files.
+_unexpected=()
+for _e in "$DIR"/* "$DIR"/.[!.]*; do
+    [ -e "$_e" ] || continue
+    case "$(basename "$_e")" in
+        host_*_server.conf|justfile|backup|server_hosting_scripts) ;;
+        *) _unexpected+=("$(basename "$_e")") ;;
+    esac
+done
+if [ ${#_unexpected[@]} -gt 0 ]; then
+    echo "ERROR: $DIR is not a deployment directory. It holds:" >&2
+    printf '         %s\n' "${_unexpected[@]}" >&2
+    echo "       Move or remove them, or give another --dir." >&2
+    exit 1
+fi
+
 # ── The environments ────────────────────────────────────────────────────────
 # Fixed here, not chosen by a product. These names carry tooling semantics:
 # `dev` is the only environment allowed to track a commit rather than a branch,
