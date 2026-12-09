@@ -10,6 +10,8 @@ source "./lib_extra_env.sh"
 source "./lib_compose.sh"
 # shellcheck source=lib_git.sh
 source "./lib_git.sh"
+# shellcheck source=lib_packs.sh
+source "./lib_packs.sh"
 
 # Usage: ./deploy.sh --project NAME --git-url URL --bootstrap-password PASS --postgres-password PASS [options]
 #
@@ -718,6 +720,20 @@ docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" build
 if [ ${#PULLED[@]} -gt 0 ]; then
     echo "==> Pulling ${PULLED[*]}..."
     docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" pull "${PULLED[@]}"
+fi
+
+# The shared packs the new image lists (/app/.packs), made now if this host
+# has not got them, while the old stack still runs: a pack that fails leaves it
+# up. Then the server and the services on its image mount them read-only.
+read_packs "${COMPOSE_PROJECT_NAME}-server" || exit 1
+PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"
+if [ -n "$PACK_LINES" ]; then
+    echo "==> Shared packs: $(grep -c . <<< "$PACK_LINES") in $PACKS_DIR"
+    ensure_packs "$BASE_IMAGE" || { echo "ERROR: a pack failed; the running stack is left as it is." >&2; exit 1; }
+    write_packs_override "$PACKS_FILE" server ${OWN_IMAGE_SERVICES[@]+"${OWN_IMAGE_SERVICES[@]}"}
+    COMPOSE_FILES+=(-f "$PACKS_FILE")
+else
+    rm -f "$PACKS_FILE"
 fi
 
 echo "==> Stopping existing containers for $COMPOSE_PROJECT_NAME..."

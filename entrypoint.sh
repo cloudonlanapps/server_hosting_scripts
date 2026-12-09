@@ -6,6 +6,19 @@ if [ -z "$PROJECT_NAME" ]; then
     exit 1
 fi
 
+# The shared packs this image was built without (/app/.packs), mounted by the
+# deploy at /srv/packs. Without one, the import would fail later and less
+# clearly.
+if [ -s /app/.packs ]; then
+    while read -r _id _rest; do
+        if [ ! -f "/srv/packs/$_id/.complete" ]; then
+            echo "ERROR: shared pack $_id is not at /srv/packs. This image needs the"
+            echo "       host's packs mounted there; deploy it with server_hosting_scripts."
+            exit 1
+        fi
+    done < /app/.packs
+fi
+
 # A service on the server's image ([service.<name>] in the product config) is
 # started with its command as arguments, and only runs it: the server migrates
 # the database.

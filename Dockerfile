@@ -94,6 +94,10 @@ RUN mkdir -p /build \
 # ── The image ───────────────────────────────────────────────────────────────
 FROM ${BASE_IMAGE}
 
+# Every image this tooling builds, for the cleanup command: the packs an image
+# lists in /app/.packs are kept while the image is on the host.
+LABEL server_hosting=1
+
 # The server's system tools: apt packages and AppImages, as its repo's
 # sys_tools.lock names them.
 COPY install-sys-tools.sh /usr/local/bin/install-sys-tools.sh
@@ -113,9 +117,15 @@ ARG UV_OFFLINE=
 # The product's uv extras ([server] extras), comma-separated.
 ARG UV_EXTRAS=
 COPY docker-uv-sync.sh /usr/local/bin/docker-uv-sync.sh
+COPY packs.py /usr/local/lib/server_hosting/packs.py
 
 # The dependencies first, from the lock alone: a commit that changes only code
 # reuses this layer, and with it every installed package.
+#
+# The packages whose wheel is 100 MB or more are left out of the venv: they are
+# shared packs, listed in /app/.packs, made once per host by the deploy and
+# mounted read-only at /srv/packs (see docker-uv-sync.sh and lib_packs.sh). An
+# image with packs does not run without them.
 COPY --from=src /app/pyproject.toml /app/uv.lock /app/
 RUN --mount=type=cache,id=server_hosting_uv,target=/root/.cache/uv \
     docker-uv-sync.sh --no-install-project
