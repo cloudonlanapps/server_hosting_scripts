@@ -239,12 +239,7 @@ else
 fi
 
 # Export environment variables for docker-compose.
-# PACKAGE_NAME is passed through as-is, empty included: an empty value is what
-# lets entrypoint.sh derive it from the application's pyproject.toml. Defaulting
-# it to PROJECT_NAME here would silently prevent that.
-PACKAGE_NAME="${PACKAGE_NAME:-}"
 export PROJECT_NAME
-export PACKAGE_NAME
 export GIT_URL
 export POSTGRES_PASSWORD
 export POSTGRES_USER="$PROJECT_NAME"

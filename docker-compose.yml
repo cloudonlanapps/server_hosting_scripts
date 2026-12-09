@@ -40,8 +40,6 @@ services:
     environment:
       # App configuration
       PROJECT_NAME: ${PROJECT_NAME}
-      # Python package installed in the image; defaults to PROJECT_NAME.
-      PACKAGE_NAME: ${PACKAGE_NAME:-}
       ENVIRONMENT: ${ENVIRONMENT:-production}
       UPLOAD_DIR: /data/uploads
       STATIC_DIR: /data/static

@@ -8,9 +8,8 @@
 # from a later file but never take away.
 
 # load_shape <host conf>
-#   Reads what the server runs and the services beside it from the conf
-#   setup-conf.sh wrote, into SERVER_APP / SERVER_MIGRATE / SERVER_BOOTSTRAP /
-#   SERVER_SETUP, SERVICES and SERVICE_<name>_IMAGE / _COMMAND / _START /
+#   Reads the services beside the server from the conf setup-conf.sh wrote,
+#   into SERVICES and SERVICE_<name>_IMAGE / _COMMAND / _START /
 #   _HEALTH / _REPLICAS / _GPU / _MOUNTS / _PORT / _ENV, and what is mounted: MOUNTS
 #   and SHARED_MODE.
 #   Sourced in a subshell, so nothing else in the conf reaches the caller.
@@ -18,7 +17,7 @@ load_shape() {
     local out
     out="$(bash -c '
         source "$1" >/dev/null || exit 1
-        for v in SERVER_APP SERVER_MIGRATE SERVER_BOOTSTRAP SERVER_SETUP SHARED_MODE MOUNTS SERVER_NETWORK; do
+        for v in SHARED_MODE MOUNTS SERVER_NETWORK; do
             [ -n "${!v+x}" ] && declare -p "$v"
         done
         if [ -n "${SERVICES+x}" ]; then
@@ -202,10 +201,6 @@ YAML
             [ -n "${HOST_VENV:-}" ] && echo "        HOST_VENV: \"$HOST_VENV\""
         fi
         local server_env=()
-        [ -n "${SERVER_APP:-}" ] && server_env+=("APP_MODULE: $(yaml_list "$SERVER_APP" | sed 's/^\[//; s/\]$//')")
-        [ -n "${SERVER_MIGRATE:-}" ] && server_env+=("MIGRATE_CMD: $(yaml_list "$SERVER_MIGRATE" | sed 's/^\[//; s/\]$//')")
-        [ -n "${SERVER_BOOTSTRAP:-}" ] && server_env+=("BOOTSTRAP_CMD: $(yaml_list "$SERVER_BOOTSTRAP" | sed 's/^\[//; s/\]$//')")
-        [ -n "${SERVER_SETUP:-}" ] && server_env+=("SETUP_CMD: $(yaml_list "$SERVER_SETUP" | sed 's/^\[//; s/\]$//')")
         shared "${server_env[@]}"
         networks
         # What the server waits for: its database, and the services that start

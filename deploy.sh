@@ -45,8 +45,6 @@ source "./lib_host_venv.sh"
 # root, so deploy-conf.sh passes them this way. A flag, when given, wins.
 # DEPLOY_DATABASE_URL is the database a sqlite or external stack is given
 # (--database), as the server sees it; a postgres stack builds its own.
-#   --package-name NAME Python package installed in the server image, if it differs
-#                       from --project (default: same as --project)
 #   --stack-name NAME   Names the docker stack, its containers and its data dir.
 #                       Default: <project>-<branch> (dev: <project>-dev), which
 #                       leaks the branch name into paths. Set it to name a stack
@@ -77,8 +75,6 @@ show_usage() {
     echo "  --reset             Drop all tables before starting (fresh database)"
     echo "  --secret-key KEY    JWT signing key, REQUIRED (changing it invalidates existing user sessions)"
     echo "  --github-token TOK  GitHub token for cloning private repo"
-    echo "  --package-name NAME Python package installed in the server image, if it"
-    echo "                      differs from --project (default: same as --project)"
     echo "  --stack-name NAME   Names the stack, its containers and its data dir"
     echo "                      (default: <project>-<branch>)"
     echo "  --db-container-name NAME      Name the postgres container explicitly"
@@ -97,8 +93,6 @@ show_usage() {
     echo "  --host-venv DIR     keep the venv on the host, in DIR, instead of in the image"
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
-    echo "  Server entry point:  myproduct_server.main:app"
-    echo "  Bootstrap command:   myproduct_bootstrap"
     echo "  DB name & user:      myproduct"
     echo "  Data dir (server):   ~/.local/share/server_myproduct_release"
     echo "  Data dir (dev):      ~/.local/share/server_dev_myproduct"
@@ -135,7 +129,6 @@ show_usage() {
 }
 
 PROJECT_NAME=""
-PACKAGE_NAME=""
 STACK_NAME=""
 DB_CONTAINER_ARG=""
 SERVER_CONTAINER_ARG=""
@@ -171,13 +164,6 @@ while [ $# -gt 0 ]; do
         --help|-h)
             show_usage
             exit 0
-            ;;
-        --package-name)
-            shift
-            PACKAGE_NAME="$1"
-            ;;
-        --package-name=*)
-            PACKAGE_NAME="${1#*=}"
             ;;
         --stack-name)
             shift
@@ -549,18 +535,7 @@ DATA_DIR="${CUSTOM_DATA_DIR:-$DEFAULT_DATA_DIR}"
 POSTGRES_DB="$PROJECT_NAME"
 POSTGRES_USER="$PROJECT_NAME"
 
-# PROJECT_NAME names the stack and its database. The Python package installed
-# in the server image is a separate thing — entrypoint.sh runs
-# ${PACKAGE_NAME}_bootstrap and ${PACKAGE_NAME}_server.main:app — and the two
-# only coincide when the deployment happens to be named after the package.
-#
-# Deliberately NOT defaulted to PROJECT_NAME here. Doing so used to guarantee a
-# value, but it also meant the container never saw an empty PACKAGE_NAME and so
-# never reached the derivation in entrypoint.sh, which reads the name from the
-# application's own pyproject.toml. An empty value is passed through on purpose;
-# the container derives it, and fails loudly if it cannot.
 echo "==> Project: $PROJECT_NAME"
-if [ -n "$PACKAGE_NAME" ]; then echo "    Python package: $PACKAGE_NAME (from the conf)"; fi
 echo "    Git URL: $GIT_URL"
 echo "    Branch: ${REPO_BRANCH:-repo default}"
 echo "    Port: $PORT"
@@ -578,7 +553,6 @@ DEPLOY_CONFIG="$DATA_DIR/.deploy.env"
 echo "==> Saving deployment config to $DEPLOY_CONFIG..."
 cat > "$DEPLOY_CONFIG" << EOF
 PROJECT_NAME=$PROJECT_NAME
-PACKAGE_NAME=$PACKAGE_NAME
 GIT_URL=$GIT_URL
 DEV_MODE=$DEV_MODE
 SERVER_BIND=$SERVER_BIND
@@ -611,7 +585,6 @@ fi
 
 # Export environment variables for docker-compose
 export PROJECT_NAME
-export PACKAGE_NAME
 export GIT_URL
 export POSTGRES_DB
 export POSTGRES_USER

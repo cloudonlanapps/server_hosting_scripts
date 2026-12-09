@@ -18,7 +18,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: production
-      PACKAGE_NAME: ""
       PROJECT_NAME: bindtest
       SERVER_BASE_URL: https://api.example.org
       STATIC_DIR: /data/static

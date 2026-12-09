@@ -14,7 +14,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: development
-      PACKAGE_NAME: ""
       PROJECT_NAME: cl_jobs
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -72,7 +71,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: development
-      PACKAGE_NAME: ""
       PROJECT_NAME: cl_jobs
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -137,7 +135,6 @@ services:
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: development
-      PACKAGE_NAME: ""
       PROJECT_NAME: cl_jobs
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads

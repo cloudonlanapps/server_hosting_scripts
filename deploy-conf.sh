@@ -269,7 +269,6 @@ if [ -n "${!_dom:-}" ]; then ARGS+=(--bind local); else ARGS+=(--bind all); fi
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--db-container-name "${STACK_PREFIX}_${PROJECT}_postgres_${ENV}")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--server-container-name "${STACK_PREFIX}_${PROJECT}_server_${ENV}")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--container-names "${STACK_PREFIX}_${PROJECT}_%s_${ENV}")
-[ -n "${PACKAGE:-}" ] && ARGS+=(--package-name "$PACKAGE")
 # The host port of each service that publishes one, in this environment.
 SERVICE_PORTS=""
 for _s in ${SERVICES[@]+"${SERVICES[@]}"}; do

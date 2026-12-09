@@ -52,7 +52,6 @@ services:
       METRICS_URL: http://localhost:8071/metrics
       MQTT_PUBLIC_PORT: "8061"
       MQTT_URL: mqtt://broker:1883
-      PACKAGE_NAME: ""
       PROJECT_NAME: jobs
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -114,17 +113,13 @@ services:
         condition: service_healthy
         required: true
     environment:
-      APP_MODULE: jobs.main:app
-      BOOTSTRAP_CMD: none
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
       DATABASE_KIND: sqlite
       ENVIRONMENT: development
       METRICS_URL: http://localhost:8071/metrics
-      MIGRATE_CMD: jobs-migrate
       MQTT_PUBLIC_PORT: "8061"
       MQTT_URL: mqtt://broker:1883
-      PACKAGE_NAME: ""
       PROJECT_NAME: jobs
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -185,7 +180,6 @@ services:
       METRICS_URL: http://localhost:8071/metrics
       MQTT_PUBLIC_PORT: "8061"
       MQTT_URL: mqtt://broker:1883
-      PACKAGE_NAME: ""
       PROJECT_NAME: jobs
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads

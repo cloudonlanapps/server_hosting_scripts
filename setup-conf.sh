@@ -293,12 +293,16 @@ for k in ${PC_KEYS[server]:-}; do
         *) echo "ERROR: $DEFAULTS_FILE: [server] $k is not a known setting (${SERVER_KEYS# })" >&2; exit 1 ;;
     esac
 done
-# What the server container runs, in native_deploy's words. Unset, the
-# entrypoint's defaults hold: alembic, <package>_bootstrap, <package>_server.main:app.
-SERVER_APP="$(pc server app '')"
-SERVER_MIGRATE="$(pc server migrate '')"
-SERVER_BOOTSTRAP="$(pc server bootstrap '')"
-SERVER_SETUP="$(pc server setup '')"
+# What the server container runs is the server repo's contract, not a setting
+# (docs/user_manual.conf): <package>_migrate, <package>_bootstrap, then
+# <package>.main:app.
+for _k in app migrate bootstrap setup; do
+    [ -z "${PC[server.$_k]+x}" ] && continue
+    echo "ERROR: $DEFAULTS_FILE: [server] $_k is no longer read. The server container runs" >&2
+    echo "       <package>_migrate, <package>_bootstrap and <package>.main:app, from the" >&2
+    echo "       server repo (docs/user_manual.conf, \"The server repo's contract\")." >&2
+    exit 1
+done
 
 # [server] max_upload_mb: the largest upload the server takes, in MB. One number
 # for nginx and the server: nginx must not sit below what the server accepts.
@@ -317,7 +321,6 @@ conf_safe() {
         echo "ERROR: $DEFAULTS_FILE: $1 may not contain \", \$, \` or \\: $2" >&2; exit 1 ;;
     esac
 }
-for _k in app migrate bootstrap setup; do conf_safe "[server] $_k" "$(pc server "$_k" '')"; done
 
 # Placeholders in a service's settings, as native_deploy has them, filled with
 # what they are inside the container: <data> the data directory, <server_url>
@@ -759,10 +762,6 @@ render_conf() {
     # Only when it is not the default, so a postgres product's conf is unchanged.
     [ "$DATABASE_KIND" != postgres ] && echo "DATABASE_KIND=\"$DATABASE_KIND\""
     [ -n "$SERVER_EXTRAS" ] && echo "SERVER_EXTRAS=\"$SERVER_EXTRAS\""
-    [ -n "$SERVER_APP" ] && echo "SERVER_APP=\"$(container_value "$SERVER_APP")\""
-    [ -n "$SERVER_MIGRATE" ] && echo "SERVER_MIGRATE=\"$(container_value "$SERVER_MIGRATE")\""
-    [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""
-    [ -n "$SERVER_SETUP" ] && echo "SERVER_SETUP=\"$(container_value "$SERVER_SETUP")\""
     [ -n "$SHARED_MODE" ] && echo "SHARED_MODE=\"$SHARED_MODE\""
     [ -n "$SERVER_NETWORK" ] && echo "SERVER_NETWORK=\"$SERVER_NETWORK\""
     if [ ${#MOUNTS[@]} -gt 0 ]; then

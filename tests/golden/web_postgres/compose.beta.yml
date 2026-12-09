@@ -55,7 +55,6 @@ services:
       FEATURE_FLAG_ENABLED: "true"
       LOGIN_URL: https://beta-app.example.org
       MAX_VIDEO_UPLOAD_SIZE_MB: "50"
-      PACKAGE_NAME: ""
       POSTGRES_DB: webapp
       POSTGRES_USER: webapp
       PROJECT_NAME: webapp

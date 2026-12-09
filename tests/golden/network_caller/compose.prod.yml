@@ -19,7 +19,6 @@ services:
       DATABASE_KIND: sqlite
       ENVIRONMENT: production
       JOBS_URL: http://acme_cl_jobs_server_prod:8000
-      PACKAGE_NAME: ""
       PROJECT_NAME: caller
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
