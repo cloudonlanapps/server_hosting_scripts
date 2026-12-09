@@ -3,7 +3,8 @@
 # render_check.sh — prove a product config renders what it rendered before.
 #
 # For each product config, offline and without a docker daemon:
-#   1. setup-conf.sh --yes writes the host conf, serving every environment;
+#   1. setup-conf.sh, with no terminal, writes the host conf, serving every
+#      environment;
 #   2. deploy-conf.sh <conf> <env> --render-only prints the compose config each
 #      environment would bring up;
 # and both are compared with the goldens. A difference is a failure: either the
@@ -94,7 +95,7 @@ for conf in "${CONFS[@]}"; do
     echo 'ENVS=(prod beta dev)' > "$hostconf"
 
     if ! HOME="$run/home" PATH="$WORK/bin:$PATH" SETUP_CONF_TEST_HOOK="$WORK/hook.sh" \
-            "$SCRIPTS/setup-conf.sh" --yes --defaults "$conf" --dir "$run/dir" \
+            setsid -w "$SCRIPTS/setup-conf.sh" --defaults "$conf" --dir "$run/dir" \
             </dev/null > "$run/setup.log" 2>&1; then
         echo "  FAIL setup-conf.sh:"; sed 's/^/       /' "$run/setup.log"; FAILED=1; continue
     fi
@@ -125,7 +126,7 @@ if [ -z "$GOLDEN" ] && [ "$UPDATE" = 0 ]; then
         [ -n "$expect" ] || { echo "  FAIL $(basename "$bad"): no '# expect:' line"; FAILED=1; continue; }
         run="$WORK/bad.$(basename "$bad" .conf)"; mkdir -p "$run/home" "$run/dir"
         if HOME="$run/home" PATH="$WORK/bin:$PATH" SETUP_CONF_TEST_HOOK="$WORK/hook.sh" \
-                "$SCRIPTS/setup-conf.sh" --yes --defaults "$bad" --dir "$run/dir" \
+                setsid -w "$SCRIPTS/setup-conf.sh" --defaults "$bad" --dir "$run/dir" \
                 </dev/null > "$run/log" 2>&1; then
             echo "  FAIL $(basename "$bad"): accepted, but must be refused"; FAILED=1
         elif grep -qF -- "$expect" "$run/log"; then

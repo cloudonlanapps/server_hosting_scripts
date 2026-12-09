@@ -24,7 +24,6 @@ Usage: deploy_server.sh <name>.conf [options]
 
 Options:
   --upgrade    reconfigure now, whatever the config-schema version says
-  --yes        take every default, skip confirmations
   -h, --help   this message
 
 The build folder is <config folder>/builds/<name>/. The setup offers to
@@ -42,7 +41,7 @@ die() { echo "ERROR: $*" >&2; echo >&2; usage >&2; exit 2; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --upgrade)   SETUP_ARGS+=(--upgrade) ;;
-        --yes|-y)    SETUP_ARGS+=(--yes) ;;
+        --yes|-y)    die "--yes is removed: without a terminal the setup takes every default and deploys nothing" ;;
         --no-sync)   die "--no-sync is removed: the tooling is always fetched at [tooling] ref" ;;
         -h|--help)   usage; exit 0 ;;
         -*)          die "unknown option: $1" ;;
