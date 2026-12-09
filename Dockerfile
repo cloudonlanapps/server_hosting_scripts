@@ -94,8 +94,9 @@ RUN mkdir -p /build \
 # ── The image ───────────────────────────────────────────────────────────────
 FROM ${BASE_IMAGE}
 
-# Every image this tooling builds, for the cleanup command: the packs an image
-# lists in /app/.packs are kept while the image is on the host.
+# Every image this tooling builds, for the cleanup command (cleanup.sh): the
+# packs an image lists in /app/.packs, and the host venv it needs, are kept
+# while the image is on the host.
 LABEL server_hosting=1
 
 # The server's system tools: apt packages and AppImages, as its repo's
@@ -157,6 +158,11 @@ RUN chmod +x /entrypoint.sh
 
 # Expose port
 EXPOSE 8000
+
+# What the host venv's key needs besides the files in /app, for cleanup.sh:
+# base0's tag and the extras. Last, so it costs no rebuild of the steps above.
+ARG BASE_IMAGE
+RUN printf 'base0: %s\nextras: %s\n' "$BASE_IMAGE" "$UV_EXTRAS" > /etc/server_hosting_build.txt
 
 # Use entrypoint script for migrations and bootstrap
 ENTRYPOINT ["/entrypoint.sh"]

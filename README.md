@@ -363,6 +363,7 @@ Run `just` from the deployment directory. `<env>` is any name in `ENVS`.
 just --list                # every recipe
 just deploy <env>          # rebuild the image and restart the stack
 just refresh-base          # rebuild this host's base0 image, taking security updates
+just cleanup               # remove the packs and host venvs no image needs (asks first)
 just restart <env>         # restart using the saved config
 just stop <env>            # stop the stack
 just reset <env>           # DESTRUCTIVE: empty the database, clear uploads and static
@@ -464,7 +465,8 @@ them; it is the one list for the build and the deploy.
   A failed pack leaves the old stack running. A restart makes none: it says
   which are missing.
 
-A deploy removes no pack. Cleaning up the store is a command run by hand.
+A deploy removes no pack. Cleaning up the store is a command run by hand
+(*Cleanup* below).
 
 ### The venv on the host: `use_host_venv`
 
@@ -489,6 +491,24 @@ new image layer.
 
 Measured with cl_compute on the laptop: the first venv 35 s from an empty cache,
 a new one after a `uv.lock` change 2 s.
+
+### Cleanup
+
+`just cleanup` (`cleanup.sh`) removes the packs and host venvs that no image on
+the host needs. No deploy runs it: a stack may be stopped and removed for a
+while during testing, and its packs must survive.
+
+1. It lists the images labelled `server_hosting=1`.
+2. It reads each image's `/app/.packs`, and works out the host venv each needs
+   (the same key as the deploy, from `/app` and `/etc/server_hosting_build.txt`).
+3. It lists the packs and host venvs that nothing needs, asks `[y/N]`, and
+   removes them under the deploys' locks.
+
+Packs are kept for every image still on the host, so a rollback to one finds
+them. If reading any image fails, it removes nothing. If an image has no build
+record (built before this command), it removes no host venv. It only touches
+host venv folders a deploy marked (`.server_hosting_host_venv`). `--dry-run`
+lists only, `--yes` asks nothing. It does not empty the host venvs' uv cache.
 
 ### Restore
 

@@ -55,6 +55,12 @@ restart env="": _require-conf
 refresh-base *args:
     @"$SCRIPTS/refresh-base.sh" {{args}}
 
+# Remove the shared packs and host venvs no image on this host needs. Run by
+# hand only; it lists them and asks first. --dry-run lists only, --yes asks
+# nothing.
+cleanup *args:
+    @"$SCRIPTS/cleanup.sh" {{args}}
+
 # Stop <env>. No secrets needed.
 stop env="": _require-conf
     @if [ -z "{{env}}" ]; then just --list; else "$SCRIPTS/stop-conf.sh" "$CONF" "{{env}}"; fi
