@@ -63,6 +63,8 @@ EXTRA_SECRET_ENV_NAMES=""
 source "./lib_extra_env.sh"
 # shellcheck source=lib_compose.sh
 source "./lib_compose.sh"
+# shellcheck source=lib_packs.sh
+source "./lib_packs.sh"
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -277,6 +279,20 @@ COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
 write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${OWN_IMAGE_SERVICES[*]}"
 [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
+# The shared packs the image lists, as the deploy mounted them. A restart makes
+# none: a pack that is gone (removed by hand) needs a deploy.
+PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"
+if [ -f "$PACKS_FILE" ]; then
+    read_packs "${COMPOSE_PROJECT_NAME}-server" || exit 1
+    _missing="$(missing_packs)"
+    if [ -n "$_missing" ]; then
+        echo "ERROR: packs missing from $PACKS_DIR:" >&2
+        sed 's/^/    /' <<< "$_missing" >&2
+        echo "       Deploy this environment again to make them." >&2
+        exit 1
+    fi
+    COMPOSE_FILES+=(-f "$PACKS_FILE")
+fi
 
 echo "==> Port: $PORT"
 echo "    Data directory: $DATA_DIR"

@@ -46,6 +46,7 @@ A branch is kept on the remote after its PR merges.
   a deployment that asked for nothing new. Check a real product's config the
   same way without copying it here: `tests/render_check.sh --golden DIR CONF`,
   goldens taken before the change.
+- Run `python3 -I tests/packs_test.py` after a change to `packs.py`.
 
 ## Merging
 

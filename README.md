@@ -443,6 +443,29 @@ the whole image.
 A deploy builds the new image before it stops the stack, so a failed build
 leaves the running server up.
 
+### Shared packs
+
+A package whose wheel in `uv.lock`, for the host's platform, is 100 MB or more
+(torch, triton, the nvidia libraries) is a **pack**: it is kept once per host,
+outside every image, and mounted read-only at `/srv/packs`. `packs.py` lists
+them; it is the one list for the build and the deploy.
+
+- **Identity.** `<name>-<version>-<first 12 hex of the wheel's sha256>`, e.g.
+  `torch-2.15.0-6d8c86f4e33a`. The same wheel gives the same pack for any
+  product or environment on the host.
+- **Store.** `~/.local/share/server_hosting_packs/<id>/`.
+- **In the image.** `uv sync --no-install-package <each pack>`, a `_packs.pth`
+  in site-packages that names `/srv/packs/<id>` for each, and `/app/.packs`
+  with the list. An image with packs does not run without the store.
+- **Made by the deploy,** after the build and before the old stack stops: for
+  each pack the host has not got, a one-off container from base0 runs
+  `uv pip install --target <id> --no-deps --require-hashes` on that one wheel,
+  then writes `<id>/.complete`. A lock stops two deploys making the same pack.
+  A failed pack leaves the old stack running. A restart makes none: it says
+  which are missing.
+
+A deploy removes no pack. Cleaning up the store is a command run by hand.
+
 ### Restore
 
 Reads `backup/` in the deployment directory and nothing else — it never

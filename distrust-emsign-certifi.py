@@ -7,9 +7,11 @@ the image. Exits non-zero if the bundle cannot be read, if an emSign root is
 left, or if the trimmed bundle no longer loads.
 """
 
+import os
 import re
 import ssl
 import sys
+import tempfile
 
 try:
     import certifi
@@ -34,8 +36,14 @@ if not entries or len(entries) != bundle.count("-----BEGIN CERTIFICATE-----"):
 
 dropped = [h for h, _ in entries if "emsign" in h.lower()]
 kept = "\n".join(h + pem for h, pem in entries if "emsign" not in h.lower())
-with open(path, "w", encoding="ascii") as f:
+# A new file that replaces the old one, never a rewrite in place: in a venv
+# hard-linked from a uv cache, the old file is the cache's too, and every other
+# venv's (#71).
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".cacert.", suffix=".pem")
+with os.fdopen(fd, "w", encoding="ascii") as f:
     f.write(kept)
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
 
 with open(path, encoding="ascii") as f:
     if "emsign" in f.read().lower():
