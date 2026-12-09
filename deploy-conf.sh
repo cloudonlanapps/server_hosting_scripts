@@ -13,6 +13,7 @@ set -e
 #   <env>_GIT_BRANCH     Branch to deploy (required for non-dev envs; optional for dev)
 #   <env>_PORT           Host port (required for non-dev envs; optional for dev, deploy.sh defaults to 8001)
 #   <env>_ALLOWED_WEBSITES   CORS domains, comma-separated (required for non-dev envs; optional for dev, defaults to CORS=*)
+#   <env>_USE_HOST_VENV  "true" keeps the venv on the host instead of in the image
 #
 # The env name "dev" is treated specially: --dev is passed to deploy.sh and
 # all per-env settings become optional.
@@ -244,6 +245,10 @@ ARGS=(
 [ "$DATABASE_KIND" != postgres ] && ARGS+=(--database "$DATABASE_KIND")
 ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
 [ -n "${SERVER_EXTRAS:-}" ] && ARGS+=(--extras "$SERVER_EXTRAS")
+# use_host_venv: this environment's venv on the host, in a folder per company
+# and project that every environment of it shares (#71).
+_hv="${ENV}_USE_HOST_VENV"
+[ "${!_hv:-}" = true ] && ARGS+=(--host-venv "$HOME/.local/share/${STACK_PREFIX:+${STACK_PREFIX}_}$PROJECT")
 # The directory every deployment on this host shares, as native_deploy has one
 # per machine: a deployment publishes a file there, under a path of its own,
 # for the others to read.

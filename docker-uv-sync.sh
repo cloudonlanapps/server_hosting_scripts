@@ -12,6 +12,10 @@
 # (--no-install-package): without the flags uv quietly installs them into the
 # venv again. _packs.pth in site-packages puts /srv/packs/<id> on sys.path for
 # each, where the deploy mounts them.
+#
+# HOST_VENV set (use_host_venv, #71): the image gets no venv. Only /app/.packs
+# is written; the deploy builds the venv on the host (host-venv-build.sh).
+# UV_PROJECT_ENVIRONMENT, when set, is the venv to sync instead of /app/.venv.
 set -euo pipefail
 
 PACKS_PY=/usr/local/lib/server_hosting/packs.py
@@ -42,11 +46,16 @@ while read -r id name _rest; do
     ARGS+=(--no-install-package "$name")
 done < "$PACKS_FILE"
 
+if [ -n "${HOST_VENV:-}" ]; then
+    echo "==> use_host_venv: no venv in the image; the deploy builds it on the host"
+    exit 0
+fi
+
 uv sync "${ARGS[@]}" "$@"
 
 # The packs on sys.path. Written after every sync, so it always matches
 # /app/.packs; absent when there are none.
-SITE="$(/app/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+SITE="$("${UV_PROJECT_ENVIRONMENT:-/app/.venv}/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
 if [ -s "$PACKS_FILE" ]; then
     cut -d' ' -f1 "$PACKS_FILE" | sed 's|^|/srv/packs/|' > "$SITE/_packs.pth"
 else

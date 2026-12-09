@@ -12,6 +12,8 @@ source "./lib_compose.sh"
 source "./lib_git.sh"
 # shellcheck source=lib_packs.sh
 source "./lib_packs.sh"
+# shellcheck source=lib_host_venv.sh
+source "./lib_host_venv.sh"
 
 # Usage: ./deploy.sh --project NAME --git-url URL --bootstrap-password PASS --postgres-password PASS [options]
 #
@@ -85,6 +87,7 @@ show_usage() {
     echo "                      DEPLOY_DATABASE_URL; no postgres password, and the signing"
     echo "                      key and bootstrap password only if the server uses them"
     echo "  --extras A,B        uv extras installed in the image"
+    echo "  --host-venv DIR     keep the venv on the host, in DIR, instead of in the image"
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
     echo "  Server entry point:  myproduct_server.main:app"
@@ -148,6 +151,8 @@ EXTRA_SECRET_ENV_NAMES=""
 RENDER_ONLY=false
 DATABASE_KIND=postgres
 UV_EXTRAS=""
+HOST_VENV=""
+HOST_VENV_ROOT=""
 HOST_CONF=""
 SHARED_DIR=""
 SHARED_NETWORK=""
@@ -241,6 +246,12 @@ while [ $# -gt 0 ]; do
         --extras)
             shift
             UV_EXTRAS="$1"
+            ;;
+        # use_host_venv: the venv on the host, under DIR (lib_host_venv.sh).
+        --host-venv)
+            shift
+            HOST_VENV_ROOT="$1"
+            HOST_VENV=1
             ;;
         # The host conf setup-conf.sh wrote: what the server runs and the
         # services beside it are read from it (lib_compose.sh load_shape).
@@ -629,7 +640,7 @@ if [ "$RENDER_ONLY" = false ]; then
 fi
 HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
-export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS
+export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS HOST_VENV
 CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
@@ -734,6 +745,20 @@ if [ -n "$PACK_LINES" ]; then
     COMPOSE_FILES+=(-f "$PACKS_FILE")
 else
     rm -f "$PACKS_FILE"
+fi
+
+# use_host_venv: the venv this image needs, on the host, built now if it is not
+# there yet, still while the old stack runs. Then the server and the services
+# on its image mount it read-only.
+HOST_VENV_FILE="$DATA_DIR/docker-compose.host_venv.yml"
+if [ -n "$HOST_VENV" ]; then
+    host_venv_key "${COMPOSE_PROJECT_NAME}-server" "$BASE_IMAGE" "$UV_EXTRAS" || exit 1
+    ensure_host_venv "$HOST_VENV_ROOT" "${COMPOSE_PROJECT_NAME}-server" \
+        || { echo "ERROR: the host venv failed; the running stack is left as it is." >&2; exit 1; }
+    write_host_venv_override "$HOST_VENV_FILE" "$HOST_VENV_ROOT" server ${OWN_IMAGE_SERVICES[@]+"${OWN_IMAGE_SERVICES[@]}"}
+    COMPOSE_FILES+=(-f "$HOST_VENV_FILE")
+else
+    rm -f "$HOST_VENV_FILE"
 fi
 
 echo "==> Stopping existing containers for $COMPOSE_PROJECT_NAME..."

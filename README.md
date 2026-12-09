@@ -466,6 +466,30 @@ them; it is the one list for the build and the deploy.
 
 A deploy removes no pack. Cleaning up the store is a command run by hand.
 
+### The venv on the host: `use_host_venv`
+
+`use_host_venv = true` in `[env.<env>]` (off by default) keeps that
+environment's venv on the host instead of in the image. The image is then built
+without a venv, in seconds, and a `uv.lock` change needs a new venv instead of a
+new image layer.
+
+- **Folder.** `~/.local/share/<company_id>_<project>/`, shared by every
+  environment of the product: `uv/` (uv's cache) and `venvs/venv-<12 hex>/`,
+  mounted read-only at `/srv/pyenv`. The cache and the venvs are under one
+  mount, so each venv is hard-linked from the cache.
+- **Key.** sha256 of `key.txt` in the venv: the scheme (`1`), base0's tag, the
+  extras, `uv.lock`, `pyproject.toml` and the packs. The project is installed
+  editable from `/app`, so a commit that changes only code reuses the venv.
+- **Built by the deploy,** after the packs and before the old stack stops, in a
+  one-off container of the new image, at its final path (a venv cannot be
+  moved). `.complete` is written last; a folder without it is built again. A
+  restart builds none.
+- The containers find it through `UV_PROJECT_ENVIRONMENT`, with `UV_CACHE_DIR`
+  in `/tmp`: `uv run` cannot lock a read-only cache.
+
+Measured with cl_compute on the laptop: the first venv 35 s from an empty cache,
+a new one after a `uv.lock` change 2 s.
+
 ### Restore
 
 Reads `backup/` in the deployment directory and nothing else — it never
