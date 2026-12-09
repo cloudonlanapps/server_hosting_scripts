@@ -191,7 +191,7 @@ env_ref() {
 # because that is what an environment variable looks like — a translation the
 # config should not have to carry. The product's name for people is not here:
 # it is the server repo's PRODUCT_NAME, read for the deploy prompt.
-INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key database_url use_host_venv "
+INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites domain bootstrap_password postgres_password secret_key database_url use_host_venv "
 # port.<service>: a service's host port in one environment, read here.
 is_server_key() {
     case "$1" in port.*) return 1 ;; esac
@@ -222,6 +222,17 @@ pc() {
     # carry on and write the empty value it just failed to produce.
     kill -TERM $$ 2>/dev/null
     exit 1
+}
+
+# api_domain_of <url> — the host of an https URL, or nothing.
+api_domain_of() {
+    case "$1" in
+        https://*) ;;
+        *) return 0 ;;
+    esac
+    local h="${1#https://}"
+    h="${h%%/*}"; h="${h%%:*}"
+    printf '%s' "$h"
 }
 
 parse_product_conf "$DEFAULTS_FILE"
@@ -537,6 +548,22 @@ for e in "${KNOWN_ENVS[@]}"; do
         ,\*,) ;;
         *\**) echo "ERROR: $DEFAULTS_FILE: [env.$e] websites = * must stand alone, got '${PC[env.$e.websites]}'" >&2; exit 1 ;;
     esac
+    # domain (#80): a bare host name. An https server_base_url the app is
+    # given must name the same host, so nginx and the app agree.
+    _dom="$(pc "env.$e" domain '')"
+    if [ -n "$_dom" ] && ! [[ "$_dom" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+        echo "ERROR: $DEFAULTS_FILE: [env.$e] domain must be a bare host name (no https://, port or path), got '$_dom'" >&2; exit 1
+    fi
+    _url="$(pc "server_env.$e" server_base_url "$(pc "env.$e" server_base_url '')")"
+    _url_host="$(api_domain_of "$_url")"
+    if [ -n "$_url_host" ] && [ "$_url_host" != "$_dom" ]; then
+        if [ -z "$_dom" ]; then
+            echo "ERROR: $DEFAULTS_FILE: [env.$e] has no domain, but server_base_url is $_url: add domain = $_url_host to [env.$e]" >&2
+        else
+            echo "ERROR: $DEFAULTS_FILE: [env.$e] domain = $_dom, but server_base_url is $_url: they must name the same host" >&2
+        fi
+        exit 1
+    fi
     # use_host_venv: keep this environment's venv on the host (#71).
     case "$(pc "env.$e" use_host_venv false)" in true|false) ;; *)
         echo "ERROR: $DEFAULTS_FILE: [env.$e] use_host_venv must be true or false, got '${PC[env.$e.use_host_venv]}'" >&2; exit 1 ;;
@@ -727,16 +754,6 @@ resolve_answers() {
 }
 
 
-# api_domain_of <url> — the host of an https URL, or nothing.
-api_domain_of() {
-    case "$1" in
-        https://*) ;;
-        *) return 0 ;;
-    esac
-    local h="${1#https://}"
-    h="${h%%/*}"; h="${h%%:*}"
-    printf '%s' "$h"
-}
 
 # ── Rendering the conf ──────────────────────────────────────────────────────
 # A function so the same text can be rendered to a scratch file and COMPARED
@@ -823,13 +840,10 @@ render_conf() {
         done
         [ -n "$_sites" ] && echo "${e}_ALLOWED_WEBSITES=\"$_sites\""
         [ "$(pc "env.$e" use_host_venv false)" = true ] && echo "${e}_USE_HOST_VENV=\"true\""
-        # The API's own public name, for nginx and its certificate. It is the
-        # host the server already declares as its base URL, so there is no
-        # second setting to disagree with it. Only an https URL has one: a dev
-        # environment reached by plain http on an IP gets no nginx at all.
-        # Read from [server_env.<env>], where the configs keep it, or from
-        # [env.<env>], the older layout (#80).
-        _api_domain="$(api_domain_of "$(pc "server_env.$e" server_base_url "$(pc "env.$e" server_base_url '')")")"
+        # The API's own public name (#80): [env.<env>] domain, for nginx and
+        # its certificate, and the deploy binds the port to 127.0.0.1 for it.
+        # No domain: no nginx, and the port listens on every interface.
+        _api_domain="$(pc "env.$e" domain '')"
         [ -n "$_api_domain" ] && echo "${e}_API_DOMAIN=\"$_api_domain\""
         if [ "$DATABASE_KIND" = postgres ]; then
             echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" bootstrap_password)")\""

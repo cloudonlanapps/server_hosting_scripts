@@ -61,9 +61,9 @@ commit rather than a branch — so a product picks values for them, never the
 set.
 
 **Where the server's port listens** depends on the domain, not on the
-environment (#80). With an `https` `server_base_url` (in `[server_env.<env>]`),
-nginx serves that domain, so the port is bound to 127.0.0.1 and the server is
-called only through nginx. Without one, the port itself is the address: it is
+environment (#80). With `domain = <host>` in `[env.<env>]`, nginx serves that
+domain, so the port is bound to 127.0.0.1 and the server is called only
+through nginx. Without one, the port itself is the address: it is
 published on every interface, and firewalls are the host's business. Ports
 Docker publishes are not filtered by ufw, so a domain is what keeps a port off
 the network.
@@ -110,6 +110,11 @@ service only other services call says so with `websites = none`.
 `websites = *` lets any origin call it (CORS `*`), for testing beta or prod on
 a machine without a domain. It must stand alone, and the deploy prints a
 warning for it. Do not use it in a real deployment.
+
+`domain = api.example.com` in `[env.<env>]` is the API's own public name: the
+nginx script serves it, and the deploy binds the port to 127.0.0.1 for it. It
+is a bare host name. If the app is also given an `https` `server_base_url`,
+that URL must name the same host, or setup refuses the config.
 
 **3. Add whatever the server needs in its environment**, as
 `<env>_EXTRA_ENV` entries. A value starting with `@` is read from `pass`;
@@ -567,7 +572,7 @@ managed here. It refuses to enable ufw if the SSH session's own port is not
 allowed.
 
 `setup-nginx-conf.sh` takes the same `(conf, env)` pair as `deploy-conf.sh` and
-the rest: it reads the environment's port and its API domain (the host of its
-`server_base_url`) from the conf, confirms them, and calls `setup-nginx.sh`.
+the rest: it reads the environment's port and its API domain (`domain` in
+`[env.<env>]`) from the conf, confirms them, and calls `setup-nginx.sh`.
 Call that one directly only if you are configuring a domain the conf does not
 name.
