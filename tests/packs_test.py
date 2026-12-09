@@ -14,6 +14,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.dont_write_bytecode = True
 import packs  # noqa: E402
 
 PY, ARCH, LIBC = (3, 12), "x86_64", (2, 39)
