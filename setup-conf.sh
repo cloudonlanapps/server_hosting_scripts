@@ -1073,8 +1073,8 @@ for e in "${CHOSEN[@]}"; do
         if [ -n "$domain" ]; then
             echo
             echo "!! ${e}_PORT changed $old -> ${!pv}. The nginx vhost for $domain"
-            echo "   still proxies to $old. Re-run the installer's --install-ngx step"
-            echo "   for $e, with --force."
+            echo "   still proxies to $old. Run setup-nginx-conf.sh for $e again with"
+            echo "   --force --port ${!pv}."
             echo
         fi
     fi
