@@ -18,6 +18,8 @@
 # Sourced by deploy.sh and restart.sh, after lib_packs.sh.
 
 HOST_VENV_SCHEME=1
+# In each <root>, so cleanup.sh touches only folders a deploy made.
+HOST_VENV_MARKER=.server_hosting_host_venv
 
 # host_venv_key IMAGE BASE EXTRAS — set HOST_VENV_KEYTXT and HOST_VENV_NAME
 # (venv-<12 hex>) for the image. PACK_LINES must be read already.
@@ -42,7 +44,7 @@ packs: ${ids% }"
 # Python). A lock stops two deploys building the same venv.
 ensure_host_venv() {
     local root="$1" image="$2" venv="$1/venvs/$HOST_VENV_NAME" start=$SECONDS
-    mkdir -p "$root/venvs" "$root/uv" || return 1
+    mkdir -p "$root/venvs" "$root/uv" && touch "$root/$HOST_VENV_MARKER" || return 1
     exec 8>>"$root/.lock"
     if ! flock -n 8; then
         echo "==> Waiting for another deploy to finish its venv..."
