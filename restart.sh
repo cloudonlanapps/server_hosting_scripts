@@ -215,6 +215,12 @@ esac
 # Build CORS origins from saved ALLOWED_WEBSITES
 if [ "$DEV_MODE" = true ]; then
     CORS_ALLOWED_ORIGINS="*"
+elif [ "$ALLOWED_WEBSITES" = '*' ]; then
+    # websites = * (#77): any origin, as deploy.sh set it.
+    CORS_ALLOWED_ORIGINS="*"
+elif [ -z "$ALLOWED_WEBSITES" ] || [ "$ALLOWED_WEBSITES" = none ]; then
+    # As deploy.sh: no websites, or "none", gives no origin, not "https://".
+    CORS_ALLOWED_ORIGINS=""
 else
     CORS_ALLOWED_ORIGINS=$(echo "$ALLOWED_WEBSITES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed 's|^|https://|' | tr '\n' ',' | sed 's/,$//')
 fi
