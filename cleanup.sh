@@ -70,6 +70,8 @@ done
 echo "==> $n image(s) labelled server_hosting=1"
 
 # ── What is on the host ─────────────────────────────────────────────────────
+# Packs not yet moved by a deploy (#82) are still at the old place.
+[ ! -e "$PACKS_DIR" ] && [ -d "$OLD_PACKS_DIR" ] && [ ! -L "$OLD_PACKS_DIR" ] && PACKS_DIR="$OLD_PACKS_DIR"
 REMOVE=()
 if [ -d "$PACKS_DIR" ]; then
     for d in "$PACKS_DIR"/*/; do
@@ -78,13 +80,17 @@ if [ -d "$PACKS_DIR" ]; then
         [ -n "${KEEP_PACK[$id]:-}" ] || REMOVE+=("${d%/}")
     done
 fi
-# Host venv folders: ~/.local/share/<company_id>_<project>/venvs/venv-<12 hex>,
-# in a folder the deploy marked as its own. A venv a kept image needs also
-# keeps the packs its key.txt names.
+# Host venv folders: ~/.local/share/server_hosting/<company_id>_<project>_venvs/
+# venvs/venv-<12 hex>, or ~/.local/share/<company_id>_<project>/venvs/ where a
+# deploy has not moved them yet, in a folder the deploy marked as its own. The
+# symlinks left at the old places are skipped, so nothing is counted twice. A
+# venv a kept image needs also keeps the packs its key.txt names.
 VENV_ROOTS=()
-for marker in "$HOME"/.local/share/*/"$HOST_VENV_MARKER"; do
+for marker in "$HOME"/.local/share/server_hosting/*_venvs/"$HOST_VENV_MARKER" \
+              "$HOME"/.local/share/*/"$HOST_VENV_MARKER"; do
     [ -f "$marker" ] || continue
     root="$(dirname "$marker")"
+    [ -L "$root" ] && continue
     VENV_ROOTS+=("$root")
     for v in "$root"/venvs/venv-*/; do
         [ -d "$v" ] || continue

@@ -4,23 +4,23 @@ set -e
 # Run from the script's own directory so docker-compose.yml resolves.
 cd "$(dirname "$0")"
 
-# Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS --secret-key KEY [options]
+# Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS [options]
 #
-# Reads non-secret deployment config from $DATA_DIR/.deploy.env (saved by deploy.sh).
+# Reads non-secret deployment config from the state folder's .deploy.env (saved by deploy.sh).
 # Only secrets must be provided on the command line.
 #
 # Required:
 #   --project NAME              Project name (used to find data directory and config)
 #   --bootstrap-password PASS   Password for the bootstrap admin user (can be changed on each run)
 #   --postgres-password PASS    Database password (must match existing database)
-#   --secret-key KEY            JWT signing key (changing it invalidates existing user sessions)
+#              JWT signing key (changing it invalidates existing user sessions)
 #
 # Options:
 #   --git-branch BRANCH         Git branch (required in server mode, not used in dev mode). Used to locate the deployment config.
 #   --dev                       Restart development containers
 
 show_usage() {
-    echo "Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS --secret-key KEY [options]"
+    echo "Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS [options]"
     echo ""
     echo "Reads deployment config (port, data-dir, allowed-websites, etc.) from"
     echo "the .deploy.env file saved by deploy.sh. Only secrets are needed here."
@@ -29,7 +29,7 @@ show_usage() {
     echo "  --project NAME              Project name (used to find data directory and config)"
     echo "  --bootstrap-password PASS   Password for the bootstrap admin user (can be changed on each run)"
     echo "  --postgres-password PASS    Database password (must match existing database)"
-    echo "  --secret-key KEY            JWT signing key (changing it invalidates existing user sessions)"
+    echo "             JWT signing key (changing it invalidates existing user sessions)"
     echo ""
     echo "Options:"
     echo "  --git-branch BRANCH         Git branch (required in server mode, not used in dev mode). Used to locate the deployment config."
@@ -37,13 +37,13 @@ show_usage() {
     echo ""
     echo "Examples:"
     echo "  # Restart main branch (default):"
-    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --secret-key KEY"
+    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123"
     echo ""
     echo "  # Restart release branch:"
-    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --secret-key KEY --git-branch release"
+    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --git-branch release"
     echo ""
     echo "  # Restart dev:"
-    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --secret-key KEY --dev"
+    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --dev"
 }
 
 PROJECT_NAME=""
@@ -51,13 +51,10 @@ PROJECT_NAME=""
 # deploy.sh. A flag, when given, wins.
 BOOTSTRAP_PASSWORD="${DEPLOY_BOOTSTRAP_PASSWORD:-}"
 POSTGRES_PASSWORD="${DEPLOY_POSTGRES_PASSWORD:-}"
-SECRET_KEY="${DEPLOY_SECRET_KEY:-}"
 GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 DEV_MODE=false
 GIT_BRANCH=""
 STACK_NAME=""
-EXTRA_ENV_NAMES=""
-EXTRA_SECRET_ENV_NAMES=""
 
 # shellcheck source=lib_extra_env.sh
 source "./lib_extra_env.sh"
@@ -96,13 +93,6 @@ while [ $# -gt 0 ]; do
         --postgres-password=*)
             POSTGRES_PASSWORD="${1#*=}"
             ;;
-        --secret-key)
-            shift
-            SECRET_KEY="$1"
-            ;;
-        --secret-key=*)
-            SECRET_KEY="${1#*=}"
-            ;;
         --dev)
             DEV_MODE=true
             ;;
@@ -110,17 +100,14 @@ while [ $# -gt 0 ]; do
             shift
             GIT_BRANCH="$1"
             ;;
+        # The environment the host conf is read for (prod, beta or dev).
+        --env)
+            shift
+            HOST_ENV="$1"
+            ;;
         --host-conf)
             shift
             HOST_CONF="$1"
-            ;;
-        --shared-dir)
-            shift
-            SHARED_DIR="$1"
-            ;;
-        --shared-network)
-            shift
-            SHARED_NETWORK="$1"
             ;;
         --stack-name)
             shift
@@ -132,22 +119,6 @@ while [ $# -gt 0 ]; do
         --git-branch=*)
             GIT_BRANCH="${1#*=}"
             ;;
-        --extra-env-names)
-            shift
-            EXTRA_ENV_NAMES="$1"
-            ;;
-        --extra-env-names=*)
-            EXTRA_ENV_NAMES="${1#*=}"
-            ;;
-        # Names whose values came from `pass`. These are mounted as secret
-        # files rather than passed as environment entries.
-        --extra-secret-env-names)
-            shift
-            EXTRA_SECRET_ENV_NAMES="$1"
-            ;;
-        --extra-secret-env-names=*)
-            EXTRA_SECRET_ENV_NAMES="${1#*=}"
-            ;;
         *)
             echo "ERROR: Unknown option: $1"
             show_usage
@@ -157,7 +128,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_DATABASE_URL
+unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_DATABASE_URL
 
 # Validate required arguments. The secrets a stack needs depend on its
 # database, which .deploy.env records, so they are checked once it is loaded.
@@ -174,23 +145,21 @@ if [ "$DEV_MODE" = false ] && [ -z "$GIT_BRANCH" ]; then
     exit 1
 fi
 
-# Determine data directory to find config file
-DATA_BASE="${HOME}/.local/share"
-if [ "$DEV_MODE" = true ]; then
-    if [ -n "$GIT_BRANCH" ]; then
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}_${GIT_BRANCH}"
-    else
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}"
-    fi
-else
-    DEFAULT_DATA_DIR="${DATA_BASE}/server_${PROJECT_NAME}_${GIT_BRANCH}"
+# The deployment's saved settings: in its state folder, or, for a stack last
+# deployed before the state folder existed, in its data folder. The next
+# deploy moves them.
+if [ -z "$STACK_NAME" ]; then
+    echo "ERROR: --stack-name is required (restart-conf.sh gives <company_id>_<project>_<env>)"
+    exit 1
 fi
-# --stack-name names the data dir directly; see deploy.sh for why the default
-# derives it from the branch instead.
-[ -n "$STACK_NAME" ] && DEFAULT_DATA_DIR="${DATA_BASE}/${STACK_NAME}"
-
-# Load deployment config saved by deploy.sh
-DEPLOY_CONFIG="$DEFAULT_DATA_DIR/.deploy.env"
+DATA_BASE="${HOME}/.local/share"
+STATE_DIR="${DATA_BASE}/server_hosting/${STACK_NAME}_state"
+DEPLOY_CONFIG="$STATE_DIR/.deploy.env"
+if [ ! -f "$DEPLOY_CONFIG" ] && [ -f "${DATA_BASE}/${STACK_NAME}/.deploy.env" ]; then
+    STATE_DIR="${DATA_BASE}/${STACK_NAME}"
+    DEPLOY_CONFIG="$STATE_DIR/.deploy.env"
+    echo "==> No state folder yet: using the files a deploy left in $STATE_DIR"
+fi
 if [ ! -f "$DEPLOY_CONFIG" ]; then
     echo "ERROR: Deployment config not found: $DEPLOY_CONFIG"
     echo "Run deploy.sh first to create the initial deployment."
@@ -198,13 +167,14 @@ if [ ! -f "$DEPLOY_CONFIG" ]; then
 fi
 
 echo "==> Loading deployment config from $DEPLOY_CONFIG..."
+_state_dir="$STATE_DIR"
 source "$DEPLOY_CONFIG"
+STATE_DIR="$_state_dir"   # where the files are, whatever .deploy.env says
 
 # Stacks deployed before the database became a choice are postgres.
 DATABASE_KIND="${DATABASE_KIND:-postgres}"
-if [ "$DATABASE_KIND" = postgres ] && { [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ] || [ -z "$SECRET_KEY" ]; }; then
-    echo "ERROR: --bootstrap-password, --postgres-password, and --secret-key are required"
-    show_usage
+if [ "$DATABASE_KIND" = postgres ] && [ -z "$POSTGRES_PASSWORD" ]; then
+    echo "ERROR: a PostgreSQL container needs its password (DEPLOY_POSTGRES_PASSWORD)"
     exit 1
 fi
 case "$DATABASE_KIND" in
@@ -239,17 +209,11 @@ else
 fi
 
 # Export environment variables for docker-compose.
-# PACKAGE_NAME is passed through as-is, empty included: an empty value is what
-# lets entrypoint.sh derive it from the application's pyproject.toml. Defaulting
-# it to PROJECT_NAME here would silently prevent that.
-PACKAGE_NAME="${PACKAGE_NAME:-}"
 export PROJECT_NAME
-export PACKAGE_NAME
 export GIT_URL
 export POSTGRES_PASSWORD
 export POSTGRES_USER="$PROJECT_NAME"
 export POSTGRES_DB="$PROJECT_NAME"
-export SECRET_KEY
 export BOOTSTRAP_PASSWORD
 # Assembled here for the same reason as in deploy.sh: the password is a mounted
 # secret now, so compose can no longer interpolate it into the URL.
@@ -258,42 +222,34 @@ export DATABASE_URL
 export DATA_DIR
 export SERVER_PORT
 export COMPOSE_PROJECT_NAME
-# Container names come from .deploy.env for stacks deployed with --stack-name;
-# older deployments predate those keys, so fall back to the compose default.
-DB_CONTAINER_NAME="${DB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME}-postgres}"
-SERVER_CONTAINER_NAME="${SERVER_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME}-server}"
-# Deployments from before services had container names of their own.
-CONTAINER_NAME_PATTERN="${CONTAINER_NAME_PATTERN:-${COMPOSE_PROJECT_NAME}-%s}"
+# Container names, from .deploy.env.
+DB_CONTAINER_NAME="${DB_CONTAINER_NAME:-${STACK_NAME}_postgres}"
+SERVER_CONTAINER_NAME="${SERVER_CONTAINER_NAME:-${STACK_NAME}_server}"
+CONTAINER_NAME_PATTERN="${CONTAINER_NAME_PATTERN:-${STACK_NAME}_%s}"
 export DB_CONTAINER_NAME SERVER_CONTAINER_NAME CONTAINER_NAME_PATTERN
 export CORS_ALLOWED_ORIGINS
 export ENVIRONMENT
 
-# Generic extra-env passthrough (values already exported by restart-conf.sh and
-# inherited here). Emit the names-only override so compose forwards them.
-SERVICES=()
+# The workers, dependencies and mounts, from the host conf.
+WORKERS=(); WORKER_IDS=(); DEPS=()
 if [ -n "${HOST_CONF:-}" ]; then
-    load_shape "$HOST_CONF" || exit 1
+    [ -n "${HOST_ENV:-}" ] || { echo "ERROR: --host-conf needs --env"; exit 1; }
+    load_shape "$HOST_CONF" "$HOST_ENV" || exit 1
 fi
-# The services on the server's image get the server's settings.
-OWN_IMAGE_SERVICES=()
-for _s in "${SERVICES[@]}"; do
-    _i="SERVICE_${_s//-/_}_IMAGE"; [ -n "${!_i:-}" ] || OWN_IMAGE_SERVICES+=("$_s")
-done
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK PROJECT_NAME
-if [ -n "${SHARED_NETWORK:-}" ]; then ensure_network "$SHARED_NETWORK" || exit 1; fi
-HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
+export SCRIPTS_DIR PROJECT_NAME
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
-export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD
-CORE_FILE="$DATA_DIR/docker-compose.core.yml"
+export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD
+CORE_FILE="$STATE_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
-OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
-write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${OWN_IMAGE_SERVICES[*]}"
-[ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
+[ -n "$DEPS_FILE" ] && COMPOSE_FILES+=(-f "$DEPS_FILE")
+OVERRIDE_FILE="$STATE_DIR/docker-compose.override.yml"
+write_env_override "$OVERRIDE_FILE"
+[ -f "$OVERRIDE_FILE" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 # The shared packs the image lists, as the deploy mounted them. A restart makes
 # none: a pack that is gone (removed by hand) needs a deploy.
-PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"
+PACKS_FILE="$STATE_DIR/docker-compose.packs.yml"
 if [ -f "$PACKS_FILE" ]; then
     read_packs "${COMPOSE_PROJECT_NAME}-server" || exit 1
     _missing="$(missing_packs)"
@@ -306,7 +262,7 @@ if [ -f "$PACKS_FILE" ]; then
     COMPOSE_FILES+=(-f "$PACKS_FILE")
 fi
 # The host venv the deploy built (use_host_venv). A restart builds none.
-HOST_VENV_FILE="$DATA_DIR/docker-compose.host_venv.yml"
+HOST_VENV_FILE="$STATE_DIR/docker-compose.host_venv.yml"
 if [ -f "$HOST_VENV_FILE" ]; then
     _venv="$(sed -n 's/^# host venv: //p' "$HOST_VENV_FILE")"
     if [ -z "$_venv" ] || [ ! -f "$_venv/.complete" ]; then

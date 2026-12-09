@@ -47,6 +47,10 @@ A branch is kept on the remote after its PR merges.
   same way without copying it here: `tests/render_check.sh --golden DIR CONF`,
   goldens taken before the change.
 - Run `python3 -I tests/packs_test.py` after a change to `packs.py`.
+- A change to what a product config accepts starts in `docs/user_manual.conf`,
+  the standard: where the manual and the scripts differ, the manual is right.
+  Each new refusal gets a `tests/bad/<case>.conf` whose `# expect:` line is
+  part of the error it must print.
 
 ## Merging
 

@@ -1,0 +1,148 @@
+name: cloudonlanapps_reader_prod
+services:
+  reader-1:
+    command:
+      - reader-worker
+    container_name: cloudonlanapps_reader_reader-1_prod
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      AUTH_PUBLIC_KEY_PATH: /keys/auth/public_key.pem
+      CORS_ALLOWED_ORIGINS: https://reader.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      PROJECT_NAME: reader
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: reader-1
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: cloudonlanapps_reader_prod-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+    volumes:
+      - type: bind
+        source: @WORK@/mounts/home/.local/share/cloudonlanapps_reader_prod
+        target: /data
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /disks/big/reader_prod/uploads
+        target: /data/uploads
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/models-prod
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/lexical
+        target: /lexical
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/scratch
+        target: /scratch
+        bind:
+          create_host_path: true
+  server:
+    build:
+      context: @SCRIPTS@
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: server_hosting_base:4ef9b737b29f
+        DEPLOY_ID: ""
+        GIT_URL: https://git.example.org/acme/reader_server.git
+        REPO_BRANCH: release
+        UV_OFFLINE: ""
+      secrets:
+        - source: gh_token
+    container_name: cloudonlanapps_reader_server_prod
+    environment:
+      AUTH_PUBLIC_KEY_PATH: /keys/auth/public_key.pem
+      CORS_ALLOWED_ORIGINS: https://reader.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      PROJECT_NAME: reader
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+    image: cloudonlanapps_reader_prod-server
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        target: 8000
+        published: "9051"
+        protocol: tcp
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+    volumes:
+      - type: bind
+        source: @WORK@/mounts/home/.local/share/cloudonlanapps_reader_prod
+        target: /data
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /disks/big/reader_prod/uploads
+        target: /data/uploads
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/models-prod
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/lexical
+        target: /lexical
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/scratch
+        target: /scratch
+        bind:
+          create_host_path: true
+networks:
+  default:
+    name: cloudonlanapps_reader_prod_default
+secrets:
+  database_url:
+    name: cloudonlanapps_reader_prod_database_url
+    environment: DATABASE_URL
+  gh_token:
+    name: cloudonlanapps_reader_prod_gh_token
+    environment: GITHUB_TOKEN

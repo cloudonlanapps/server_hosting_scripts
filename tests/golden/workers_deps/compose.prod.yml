@@ -1,0 +1,245 @@
+name: cloudonlanapps_jobs_prod
+services:
+  broker:
+    command:
+      - mosquitto
+      - -c
+      - /mosquitto/config/mosquitto.conf
+    container_name: cloudonlanapps_jobs_broker_prod
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mosquitto_sub -t health -E
+      timeout: 5s
+      interval: 10s
+      retries: 5
+    image: eclipse-mosquitto:2
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        target: 1883
+        published: "9061"
+        protocol: tcp
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: @SCRIPTS@/tests/fixtures/workers_deps/broker
+        target: /mosquitto/config
+        read_only: true
+        bind:
+          create_host_path: true
+  media:
+    command:
+      - jobs-worker
+    container_name: cloudonlanapps_jobs_media_prod
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      CACHE_DIR: /data/cache
+      CORS_ALLOWED_ORIGINS: https://jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      PROJECT_NAME: jobs
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: media
+      WORKER_TASKS: thumbnail
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: cloudonlanapps_jobs_prod-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_2
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_prod
+        target: /data
+        bind:
+          create_host_path: true
+  server:
+    build:
+      context: @SCRIPTS@
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: server_hosting_base:4ef9b737b29f
+        DEPLOY_ID: ""
+        GIT_URL: https://git.example.org/acme/jobs_service.git
+        REPO_BRANCH: release
+        UV_OFFLINE: ""
+      secrets:
+        - source: gh_token
+    container_name: cloudonlanapps_jobs_server_prod
+    depends_on:
+      broker:
+        condition: service_healthy
+        required: true
+    environment:
+      CORS_ALLOWED_ORIGINS: https://jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      PROJECT_NAME: jobs
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+    image: cloudonlanapps_jobs_prod-server
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        target: 8000
+        published: "9041"
+        protocol: tcp
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_1
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_prod
+        target: /data
+        bind:
+          create_host_path: true
+  worker-ocr-1:
+    command:
+      - jobs-worker
+      - --verbose
+    container_name: cloudonlanapps_jobs_worker-ocr-1_prod
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      COMPUTE_URL: http://server:8000
+      CORS_ALLOWED_ORIGINS: https://jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      PROJECT_NAME: jobs
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: worker-ocr-1
+      WORKER_TASKS: ocr,layout
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: cloudonlanapps_jobs_prod-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_1
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_prod
+        target: /data
+        bind:
+          create_host_path: true
+  worker-ocr-2:
+    command:
+      - jobs-worker
+      - --verbose
+    container_name: cloudonlanapps_jobs_worker-ocr-2_prod
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      COMPUTE_URL: http://server:8000
+      CORS_ALLOWED_ORIGINS: https://jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      PROJECT_NAME: jobs
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: worker-ocr-2
+      WORKER_TASKS: ocr,layout
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: cloudonlanapps_jobs_prod-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_1
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_prod
+        target: /data
+        bind:
+          create_host_path: true
+networks:
+  default:
+    name: cloudonlanapps_jobs_prod_default
+secrets:
+  database_url:
+    name: cloudonlanapps_jobs_prod_database_url
+    environment: DATABASE_URL
+  gh_token:
+    name: cloudonlanapps_jobs_prod_gh_token
+    environment: GITHUB_TOKEN
+  shs_sec_1:
+    name: cloudonlanapps_jobs_prod_shs_sec_1
+    environment: SHS_SEC_1
+  shs_sec_2:
+    name: cloudonlanapps_jobs_prod_shs_sec_2
+    environment: SHS_SEC_2

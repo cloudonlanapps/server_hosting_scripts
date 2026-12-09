@@ -1,4 +1,4 @@
-name: keeper-dev
+name: cloudonlanapps_keeper_dev
 services:
   server:
     build:
@@ -12,13 +12,11 @@ services:
         UV_OFFLINE: ""
       secrets:
         - source: gh_token
-    container_name: keeper-dev-server
+    container_name: cloudonlanapps_keeper_server_dev
     environment:
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: development
-      PACKAGE_NAME: ""
       PROJECT_NAME: keeper
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -43,39 +41,29 @@ services:
     secrets:
       - source: database_url
         target: /run/secrets/database_url
-      - source: secret_key
-        target: /run/secrets/secret_key
       - source: bootstrap_password
         target: /run/secrets/bootstrap_password
+      - source: shs_sec_1
+        target: secret_key
     volumes:
       - type: bind
-        source: @WORK@/internal_service/home/.local/share/server_dev_keeper_main/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/internal_service/home/.local/share/server_dev_keeper_main/static
-        target: /data/static
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/internal_service/home/.local/share/server_dev_keeper_main
+        source: @WORK@/internal_service/home/.local/share/cloudonlanapps_keeper_dev
         target: /data
         bind:
           create_host_path: true
 networks:
   default:
-    name: keeper-dev_default
+    name: cloudonlanapps_keeper_dev_default
 secrets:
   bootstrap_password:
-    name: keeper-dev_bootstrap_password
+    name: cloudonlanapps_keeper_dev_bootstrap_password
     environment: BOOTSTRAP_PASSWORD
   database_url:
-    name: keeper-dev_database_url
+    name: cloudonlanapps_keeper_dev_database_url
     environment: DATABASE_URL
   gh_token:
-    name: keeper-dev_gh_token
+    name: cloudonlanapps_keeper_dev_gh_token
     environment: GITHUB_TOKEN
-  secret_key:
-    name: keeper-dev_secret_key
-    environment: SECRET_KEY
+  shs_sec_1:
+    name: cloudonlanapps_keeper_dev_shs_sec_1
+    environment: SHS_SEC_1

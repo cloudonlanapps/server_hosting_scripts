@@ -4,7 +4,7 @@ set -e
 # audit-security.sh - Read-only security audit
 # Usage: sudo ./audit-security.sh --domain <base_domain> [--conf FILE]
 # Checks server security configuration against security.conf requirements,
-# with a host conf's NGINX_* values taking precedence, as setup-nginx.sh does.
+# with the product's nginx file (--conf <product config>) taking precedence, as setup-nginx.sh does.
 # Does NOT make any changes - only reports PASS/FAIL.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,7 +49,7 @@ source "$CONFIG_FILE"
 
 DOMAINS=()
 STATIC_DOMAINS=()
-HOST_CONF=""
+PRODUCT_CONF=""
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -59,7 +59,7 @@ while [ $# -gt 0 ]; do
             echo "Checks server security configuration against security.conf requirements."
             echo "  --domain: API proxy domains"
             echo "  --static-domain: Static website domains"
-            echo "  --conf: host conf whose NGINX_* values override security.conf (as setup-nginx.sh)"
+            echo "  --conf: product config: the file its [product] nginx names overrides security.conf (as setup-nginx.sh)"
             echo "Does NOT make any changes - only reports PASS/FAIL."
             exit 0
             ;;
@@ -79,10 +79,10 @@ while [ $# -gt 0 ]; do
             ;;
         --conf)
             shift
-            HOST_CONF="${1:-}"
+            PRODUCT_CONF="${1:-}"
             ;;
         --conf=*)
-            HOST_CONF="${1#*=}"
+            PRODUCT_CONF="${1#*=}"
             ;;
     esac
     shift
@@ -96,13 +96,15 @@ NGINX_PUBLIC_WRITE_PATH="${NGINX_PUBLIC_WRITE_PATH:-}"
 NGINX_RATE_PUBLIC_WRITE="${NGINX_RATE_PUBLIC_WRITE:-3r/m}"
 NGINX_PUBLIC_WRITE_BURST="${NGINX_PUBLIC_WRITE_BURST:-5}"
 NGINX_HSTS_MAX_AGE="${NGINX_HSTS_MAX_AGE:-31536000}"
-if [ -n "$HOST_CONF" ]; then
-    if [ ! -f "$HOST_CONF" ]; then
-        echo "ERROR: --conf file not found: $HOST_CONF"
+if [ -n "$PRODUCT_CONF" ]; then
+    if [ ! -f "$PRODUCT_CONF" ]; then
+        echo "ERROR: --conf file not found: $PRODUCT_CONF"
         exit 1
     fi
-    # shellcheck disable=SC1090
-    source "$HOST_CONF"
+    # shellcheck source=lib_ini.sh
+    source "$SCRIPT_DIR/lib_ini.sh"
+    NGINX_FILE=""
+    load_nginx_conf "$PRODUCT_CONF" || exit 1
 fi
 
 # Check if running as root
@@ -115,7 +117,7 @@ echo "=========================================="
 echo "Security Audit"
 echo "=========================================="
 echo "Config: $CONFIG_FILE"
-[ -n "$HOST_CONF" ] && echo "Host conf: $HOST_CONF"
+[ -n "${NGINX_FILE:-}" ] && echo "nginx settings: $NGINX_FILE"
 [ ${#DOMAINS[@]} -gt 0 ] && echo "API Domains: ${DOMAINS[*]}"
 [ ${#STATIC_DOMAINS[@]} -gt 0 ] && echo "Static Domains: ${STATIC_DOMAINS[*]}"
 echo ""

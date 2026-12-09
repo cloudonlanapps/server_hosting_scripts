@@ -1,33 +1,33 @@
 # Deploy the <Product Name> server
 
 <!--
-  Template for a product's deploy README. Copy into the product folder beside
-  its installer, then replace every placeholder:
+  Template for a product's deploy README. Copy it beside the product's config,
+  then replace every placeholder:
 
-    <project>        short slug, e.g. ihm — also names the script, conf and folder
-    <Product Name>   full display name shown in the heading
-    <pass-prefix>    where this product's secrets live, e.g. secrets/<project>
+    <name>           the config's name: <name>.conf, and builds/<name>/
+    <project>        [product] project
+    <Product Name>   the server repo's PRODUCT_NAME
+    <pass-prefix>    where this product's secrets live in pass
     <server-repo>    org/repo of the application this deploys
     <prod-port> <beta-port> <dev-port>
-    <domains>        the hostnames this product serves
+    <domains>        the [env.<env>] domain of each environment that has one
 
   Keep the prose as it is. Every product's README should differ only in the
-  values table and, while a product is still being set up, the note in step 3.
-  Identical wording is what lets a reader move between products without
+  values table. Identical wording lets a reader move between products without
   re-reading, and stops one product's instructions being corrected while
   another's rot.
 -->
 
 | | |
 |---|---|
-| Installer | `deploy_<project>_server.sh` |
-| Conf written | `host_<project>_server.conf` |
+| Product config | `<name>.conf` (format: `docs/user_manual.conf` in server_hosting_scripts) |
+| Build folder | `builds/<name>/`, beside the config |
 | Secrets in `pass` | `<pass-prefix>` |
 | Ports | prod `<prod-port>` · beta `<beta-port>` · dev `<dev-port>` |
 | Domains | <domains> |
 
 Run everything on the target machine, as the user who owns the `pass` store.
-Not over a non-interactive SSH command — gpg cannot prompt for the passphrase
+Not over a non-interactive SSH command: gpg cannot ask for the passphrase
 without a terminal.
 
 ## 1. Check the secrets exist
@@ -36,71 +36,46 @@ without a terminal.
 pass ls <pass-prefix>
 ```
 
-Required, per environment:
+Every value in `<name>.conf` that starts with `@` is a `pass` entry. The git
+token needs read access to `<server-repo>`, nothing more. Anything missing is
+listed by name on the first deploy.
 
-```
-<pass-prefix>/github-token
-<pass-prefix>/<env>/bootstrap-password
-<pass-prefix>/<env>/postgres-password
-<pass-prefix>/<env>/secret-key
-<pass-prefix>/<env>/encryption_key
-```
+## 2. Set up
 
-`github-token` is a fine-grained PAT with **Contents: Read** on
-`<server-repo>`. Nothing needs write access. Anything missing is listed by name
-on the first deploy.
-
-## 2. Install
+From the folder that holds `<name>.conf`, with `<commit>` the `[tooling] ref`
+in it:
 
 ```bash
-./deploy_<project>_server.sh --dir ~/<project>
+curl -fsSL https://raw.githubusercontent.com/cloudonlanapps/server_hosting_scripts/<commit>/deploy_server.sh | bash -s -- <name>.conf
 ```
 
-| Option | |
-|---|---|
-| `--dir DIR` | where the deployment lives |
-| `--hosting-ref REF` | pin the tooling to a branch, tag or commit (default `main`) |
-| `--server-ref COMMIT` | build **dev** from a commit instead of `main` |
-| `--no-install` | refresh the conf and justfile without re-fetching the tooling |
+It checks the config, asks which environments this host serves and the port
+for each, and writes `builds/<name>/`. It offers to deploy each environment
+when it finishes. Running it again is safe: the answers are kept as the
+defaults. To change a setting, change `<name>.conf` and run it again. The
+files in `builds/<name>/` are rewritten, never edited by hand.
 
-Re-running is safe: it never overwrites an existing conf and never touches
-`backup/`.
-
-## 3. Review the conf
+## 3. Deploy an environment
 
 ```bash
-$EDITOR ~/<project>/host_<project>_server.conf
-```
-
-Every identity value must be set. The server has no product-specific defaults,
-so it refuses to start rather than serving under the wrong name.
-
-<!-- While a product is still being set up, add here:
-This conf ships with `REPLACE_ME` in <n> fields; fill every one before the
-first deploy. Email is commented out until a sending domain is verified with
-the provider — until then the server logs mail instead of sending it.
-Delete this note once the values are in. -->
-
-## 4. Deploy an environment
-
-```bash
-cd ~/<project>
+cd builds/<name>
 just deploy dev          # or beta, or prod
 ```
 
-## 5. Configure nginx — public environments only, once
+## 4. Configure nginx: environments with a domain only, once
 
 ```bash
-sudo ./deploy_<project>_server.sh --dir ~/<project> --install-ngx prod
+cd builds/<name>
+sudo server_hosting_scripts/setup-nginx-conf.sh ../../<name>.conf prod
 ```
 
-Generates the vhost and requests a certificate. Skip it for dev. There is no
-re-install: certbot rewrites the vhost in place, so a second run would drop a
-live site to plain HTTP.
+Generates the vhost and requests a certificate. An environment without a
+domain gets no nginx. There is no re-install: certbot rewrites the vhost in
+place, so a second run would drop a live site to plain HTTP.
 
 ## Day-to-day: `just`
 
-Run from `~/<project>`. `<env>` is `prod`, `beta` or `dev`.
+Run from `builds/<name>`. `<env>` is `prod`, `beta` or `dev`.
 
 ```bash
 just --list                # every recipe
@@ -113,9 +88,9 @@ just backup-pass           # back up the pass store and its GPG key material
 
 ## Restore a backup
 
-Restore reads `~/<project>/backup/` and nothing else. It never contacts a backup
-host, so it needs no credentials for one — copying an archive across is a
-separate job.
+Restore reads `builds/<name>/backup/` and nothing else. It never contacts a
+backup host, so it needs no credentials for one. Copying an archive across is
+a separate job.
 
 ```
 backup/<project>-<stamp>.tar.gz    database archive
@@ -124,7 +99,7 @@ backup/files/uploads/              uploaded media
 ```
 
 ```bash
-cd ~/<project>
+cd builds/<name>
 just restore-list                  # what is available locally
 just restore-dry <env>             # resolve everything, touch nothing
 just restore-backup <env>          # newest archive

@@ -16,9 +16,7 @@ services:
     environment:
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: production
-      PACKAGE_NAME: ""
       PROJECT_NAME: bindtest
       SERVER_BASE_URL: http://192.0.2.10:9042
       STATIC_DIR: /data/static
@@ -45,16 +43,6 @@ services:
       - source: database_url
         target: /run/secrets/database_url
     volumes:
-      - type: bind
-        source: @WORK@/bind_by_domain/home/.local/share/acme_bindtest_beta/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/bind_by_domain/home/.local/share/acme_bindtest_beta/static
-        target: /data/static
-        bind:
-          create_host_path: true
       - type: bind
         source: @WORK@/bind_by_domain/home/.local/share/acme_bindtest_beta
         target: /data

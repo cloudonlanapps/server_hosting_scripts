@@ -40,8 +40,6 @@ services:
     environment:
       # App configuration
       PROJECT_NAME: ${PROJECT_NAME}
-      # Python package installed in the image; defaults to PROJECT_NAME.
-      PACKAGE_NAME: ${PACKAGE_NAME:-}
       ENVIRONMENT: ${ENVIRONMENT:-production}
       UPLOAD_DIR: /data/uploads
       STATIC_DIR: /data/static
@@ -49,9 +47,6 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
     ports:
       - "${SERVER_PORT:-127.0.0.1:8000:8000}"
-    volumes:
-      - ${DATA_DIR}/uploads:/data/uploads
-      - ${DATA_DIR}/static:/data/static
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s

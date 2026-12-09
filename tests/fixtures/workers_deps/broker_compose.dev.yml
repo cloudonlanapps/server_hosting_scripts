@@ -1,0 +1,9 @@
+# dev's broker: no healthcheck, so the server waits only for it to start.
+services:
+  broker:
+    image: eclipse-mosquitto:2
+    command: mosquitto -c /mosquitto/config/mosquitto.conf
+    volumes:
+      - ./broker:/mosquitto/config:ro
+    ports:
+      - "8061:1883"

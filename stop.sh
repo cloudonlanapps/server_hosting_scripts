@@ -98,19 +98,14 @@ if [ "$DEV_MODE" = false ] && [ -z "$GIT_BRANCH" ]; then
     exit 1
 fi
 
-# Determine compose project name
-if [ "$DEV_MODE" = true ]; then
-    COMPOSE_PROJECT_NAME="${PROJECT_NAME}-dev"
-else
-    COMPOSE_PROJECT_NAME="${PROJECT_NAME}-${GIT_BRANCH}"
+# The compose project: <company_id>_<project>_<env>, from stop-conf.sh.
+if [ -z "$STACK_NAME" ]; then
+    echo "ERROR: --stack-name is required (stop-conf.sh gives <company_id>_<project>_<env>)"
+    exit 1
 fi
-[ -n "$STACK_NAME" ] && COMPOSE_PROJECT_NAME="$STACK_NAME"
-DB_CONTAINER_NAME="${COMPOSE_PROJECT_NAME}-postgres"
-SERVER_CONTAINER_NAME="${COMPOSE_PROJECT_NAME}-server"
-if [ -n "$STACK_NAME" ]; then
-    DB_CONTAINER_NAME="${STACK_NAME}_postgres"
-    SERVER_CONTAINER_NAME="${STACK_NAME}_server"
-fi
+COMPOSE_PROJECT_NAME="$STACK_NAME"
+DB_CONTAINER_NAME="${STACK_NAME}_postgres"
+SERVER_CONTAINER_NAME="${STACK_NAME}_server"
 [ -n "$DB_CONTAINER_ARG" ] && DB_CONTAINER_NAME="$DB_CONTAINER_ARG"
 [ -n "$SERVER_CONTAINER_ARG" ] && SERVER_CONTAINER_NAME="$SERVER_CONTAINER_ARG"
 export DB_CONTAINER_NAME SERVER_CONTAINER_NAME

@@ -6,7 +6,8 @@
 #   <root>/uv/                   uv's cache
 #   <root>/venvs/venv-<12 hex>/  one venv per key, with key.txt and .complete
 #
-# <root> is ~/.local/share/<company_id>_<project>. The cache and the venvs are
+# <root> is ~/.local/share/server_hosting/<company_id>_<project>_venvs (it was
+# ~/.local/share/<company_id>_<project> before #82). The cache and the venvs are
 # under one mount, because hard links fail across two. A venv is built at its
 # final path and never moved (the scripts in its bin/ hold that path), and is
 # complete once .complete exists; a folder without it is built again.

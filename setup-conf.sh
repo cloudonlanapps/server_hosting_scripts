@@ -91,6 +91,9 @@ fi
 # product picks VALUES for these environments, never the set itself.
 KNOWN_ENVS=(prod beta dev)
 
+# The product config standard this tooling implements, docs/user_manual.conf.
+CONF_FORMAT=0.1.0
+
 # What each environment is called when a person is asked about it. Prompts only:
 # the conf, the container names and every script keep the short forms.
 declare -A ENV_LABEL=([prod]=PRODUCTION [beta]=BETA [dev]=DEVELOPMENT)
@@ -151,66 +154,19 @@ declare -A PC          # "section.key" -> value
 declare -A PC_KEYS     # "section"     -> space-separated keys, in file order
 PC_SECTIONS=()         # every section, in file order, keys or not
 
-parse_product_conf() {
-    local file="$1" section="" line key value _t
-    while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        # Leading whitespace is not meaningful, and a value may legitimately
-        # start with '#' — a colour, for one — so a line is only a comment when
-        # the FIRST non-blank character is '#' or ';'.
-        _t="${line#"${line%%[![:space:]]*}"}"
-        case "$_t" in
-            ''|'#'*|';'*) continue ;;
-            '['*']')
-                section="${_t#[}"; section="${section%]}"
-                case " ${PC_SECTIONS[*]} " in *" $section "*) ;; *) PC_SECTIONS+=("$section") ;; esac
-                continue ;;
-        esac
-        line="$_t"
-        [ -n "$section" ] || { echo "ERROR: $file: '$line' appears before any [section]" >&2; exit 1; }
-        case "$line" in
-            *=*) ;;
-            *) echo "ERROR: $file: no '=' in line: $line" >&2; exit 1 ;;
-        esac
-        key="${line%%=*}"; value="${line#*=}"
-        # trim surrounding whitespace from both halves
-        key="${key#"${key%%[![:space:]]*}"}"; key="${key%"${key##*[![:space:]]}"}"
-        value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
-        PC["$section.$key"]="$value"
-        PC_KEYS["$section"]="${PC_KEYS["$section"]:-}${PC_KEYS["$section"]:+ }$key"
-    done < "$file"
-}
+# shellcheck source=lib_ini.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib_ini.sh"
 
 # env_ref <env> — what that environment deploys. dev says `ref`, the rest `branch`.
 env_ref() {
     if [ "$1" = dev ]; then pc "env.$1" ref; else pc "env.$1" branch; fi
 }
 
-# Everything in the config is lowercase. These are the keys the installer reads
-# for itself; anything else in a section is passed to the server, upper-cased,
-# because that is what an environment variable looks like — a translation the
-# config should not have to carry. The product's name for people is not here:
-# it is the server repo's PRODUCT_NAME, read for the deploy prompt.
-INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites domain bootstrap_password postgres_password secret_key database_url use_host_venv "
-# port.<service>: a service's host port in one environment, read here.
-is_server_key() {
-    case "$1" in port.*) return 1 ;; esac
-    case "$INSTALLER_KEYS" in *" $1 "*) return 1 ;; *) return 0 ;; esac
-}
 env_name() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
 # The bare pass path behind an @value, for the secrets this tooling reads
 # itself rather than passing to the server.
 pass_of() { printf '%s' "${1#@}"; }
-
-# env_token <env> — the pass entry of the token that clones this environment's
-# repository, or nothing for a public one. `git_token` is the name for any
-# host; `github_token` is the older one and still read.
-# Setting both is refused up front, with the other per-environment checks.
-env_token() {
-    local g="${PC[env.$1.git_token]:-}" h="${PC[env.$1.github_token]:-}"
-    printf '%s' "${g:-$h}"
-}
 
 # pc <section> <key> [default] — a missing key with no default is fatal, by name.
 pc() {
@@ -224,20 +180,79 @@ pc() {
     exit 1
 }
 
+die() { echo "ERROR: $DEFAULTS_FILE: $1" >&2; shift; local l; for l in "$@"; do echo "       $l" >&2; done; exit 1; }
+
 parse_product_conf "$DEFAULTS_FILE"
+
+# A value left as the template's placeholder, <...>, is refused by its key.
+# <data> is the one placeholder a value may hold; the old <server_url> and
+# <port.<name>> are gone, and would be passed as text.
+for _s in "${PC_SECTIONS[@]}"; do
+    for _k in ${PC_KEYS[$_s]:-}; do
+        _v="${PC[$_s.$_k]}"
+        [[ "$_v" =~ ^\<[^\<\>]*\>$ ]] && [ "$_v" != "<data>" ] \
+            && die "[$_s] $_k is still the placeholder $_v: give it a value, or remove the key if it is optional"
+        case "$_v" in *'<server_url>'*|*'<port.'*)
+            die "[$_s] $_k: <server_url> and <port.<name>> are no longer placeholders. <data> is the only one." \
+                "A worker is given SERVER_URL itself; a dependency's address is dep.<name>.url." ;;
+        esac
+    done
+done
+
+# [server] was merged into [product] (docs/user_manual.conf 0.1.0). Each of its
+# keys is named with where it went, so moving a config is a matter of reading.
+if [ -n "${PC_KEYS[server]+x}" ] || case " ${PC_SECTIONS[*]} " in *" server "*) true ;; *) false ;; esac; then
+    for _k in ${PC_KEYS[server]:-}; do
+        case "$_k" in
+            app|migrate|bootstrap|setup)
+                die "[server] $_k is no longer read. The server container runs" \
+                    "<package>_migrate, <package>_bootstrap and <package>.main:app, from the" \
+                    "server repo (docs/user_manual.conf, \"The server repo's contract\")." ;;
+            database_url) die "[server] database_url is no longer read. Set [product] db_type = sqlite or" \
+                    "postgres, and db_url in [env.<env>] if the default does not fit." ;;
+            extras) die "[server] extras is now [product] uv_extras." ;;
+            shared|network) die "[server] $_k is no longer read. A deployment has its own network" \
+                    "and no shared folder: a server fetches what it needs from another one" \
+                    "(its <package>_bootstrap) or is given its address in [server_env]." ;;
+            max_upload_mb) die "[server] max_upload_mb is no longer read. The upload limit is the app's" \
+                    "setting, in [server_env], and nginx's, in the file [product] nginx names." ;;
+            *) die "[server] $_k is not a known setting. [server] is merged into [product]." ;;
+        esac
+    done
+    die "[server] is merged into [product]: remove the section."
+fi
+
+for _s in "${PC_SECTIONS[@]}"; do
+    case "$_s" in service.*)
+        die "[$_s] is no longer read. A process from the server's image is a [worker.<name>]" \
+            "(ids, command, gpu); a service the app depends on is dep.<name> (dep.<name>.env in" \
+            "[product], dep.<name>.url or dep.<name>.compose in [env.<env>])." ;;
+    esac
+done
+case " ${PC_SECTIONS[*]} " in *" nginx "*)
+    die "[nginx] is no longer read from the product config. Put it in a file of its own," \
+        "holding [nginx] only, and name that file in [product]: nginx = ./nginx.conf" ;;
+esac
+for _s in "${PC_SECTIONS[@]}"; do
+    case "$_s" in email_service|email_service.*)
+        die "[$_s] is no longer read. Its keys are the app's settings: move them to" \
+            "[server_env${_s#email_service}]." ;;
+    esac
+done
+case " ${PC_SECTIONS[*]} " in *" mounts "*)
+    die "[mounts] is no longer read. Each mount is mount.<label> = <host path>:<container path>[:ro]" \
+        "in [product], and the same label in [env.<env>] replaces it for that environment." ;;
+esac
 
 # A section this file does not know is an error, not something to skip: a typo
 # in a section name ([server-env], [env.production]) would otherwise drop every
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|email_service|server_env|server|mounts) return 0 ;;
-        service.*)
-            # A service name is a compose service name and part of a shell
-            # variable name in the conf: lowercase, digits and '-'.
-            case "${1#service.}" in ''|server|db|*[!a-z0-9-]*) return 1 ;; esac
-            return 0 ;;
-        env.*|email_service.*|server_env.*)
+        product|tooling|server_env) return 0 ;;
+        worker.*) [ -n "${1#worker.}" ] && return 0 ;;
+        worker_env.*) [ -n "${1#worker_env.}" ] && return 0 ;;
+        env.*|server_env.*)
             local e
             for e in "${KNOWN_ENVS[@]}"; do [ "${1#*.}" = "$e" ] && return 0; done
             return 1 ;;
@@ -256,59 +271,36 @@ done
 for _s in "${PC_SECTIONS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [server] [mounts] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "       Known: [product] [tooling] [server_env] [server_env.<env>] [env.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
-        echo "              [service.<name>], <name> in lowercase, digits and '-', not server or db" >&2
+        echo "              [worker.<name>] [worker_env.<name>] [worker_env.<name>.<env>]" >&2
         exit 1; }
 done
 
-# [product] name was the product's name for the deploy prompt. That name is now
-# the server repo's PRODUCT_NAME (#69); passed through, it would reach the
-# server as NAME.
-if [ -n "${PC[product.name]+x}" ]; then
-    echo "ERROR: $DEFAULTS_FILE: [product] name is no longer read. Remove it: the" >&2
-    echo "       product's name is the PRODUCT_NAME file in the server repo." >&2
-    exit 1
-fi
-
-# [nginx] is for nginx alone: each key becomes NGINX_<KEY> in the host conf,
-# where setup-nginx.sh and audit-security.sh read it over security.conf. None
-# of it reaches the server. The upload size is not one of them: it is
-# [server] max_upload_mb, which sets both nginx and the server so they cannot
-# disagree.
-NGINX_KEYS=" auth_path api_path rate_api api_burst public_write_path rate_public_write public_write_burst "
-for k in ${PC_KEYS[nginx]:-}; do
-    case "$NGINX_KEYS" in
-        *" $k "*) ;;
-        *) echo "ERROR: $DEFAULTS_FILE: [nginx] $k is not a known nginx setting (${NGINX_KEYS# })" >&2; exit 1 ;;
+# [product] holds what the product is, and nothing for the app: a setting for
+# the app goes in [server_env], which is passed to it.
+# [tooling] is read by deploy_server.sh, before this tooling is fetched.
+for _k in ${PC_KEYS[tooling]:-}; do
+    case "$_k" in
+        url|ref) ;;
+        git_token) case "${PC[tooling.git_token]}" in @?*) ;; *)
+            die "[tooling] git_token must be a pass entry, @<path>" ;; esac ;;
+        *) die "[tooling] $_k is not a tooling setting (url, ref, git_token)" ;;
     esac
 done
+[ -n "${PC[tooling.url]:-}" ] || die "[tooling] url is required"
+[ -n "${PC[tooling.ref]:-}" ] || die "[tooling] ref is required"
 
-# [server] says how the server runs. Its keys are the ones native_deploy reads
-# from a conf of the same name, so a service is described the same way to both.
-SERVER_KEYS=" database_url extras app migrate bootstrap setup shared network max_upload_mb "
-for k in ${PC_KEYS[server]:-}; do
-    case "$SERVER_KEYS" in
-        *" $k "*) ;;
-        *) echo "ERROR: $DEFAULTS_FILE: [server] $k is not a known setting (${SERVER_KEYS# })" >&2; exit 1 ;;
+PRODUCT_KEYS=" company_id project git_url git_token db_type uv_extras nginx "
+for _k in ${PC_KEYS[product]:-}; do
+    case "$PRODUCT_KEYS" in *" $_k "*) continue ;; esac
+    case "$_k" in mount.*|dep.*) continue ;; esac
+    case "$_k" in
+        name) die "[product] name is no longer read. Remove it: the" \
+                  "product's name is the PRODUCT_NAME file in the server repo." ;;
     esac
+    die "[product] $_k is not a product setting. A setting for the app goes in [server_env]."
 done
-# What the server container runs, in native_deploy's words. Unset, the
-# entrypoint's defaults hold: alembic, <package>_bootstrap, <package>_server.main:app.
-SERVER_APP="$(pc server app '')"
-SERVER_MIGRATE="$(pc server migrate '')"
-SERVER_BOOTSTRAP="$(pc server bootstrap '')"
-SERVER_SETUP="$(pc server setup '')"
-
-# [server] max_upload_mb: the largest upload the server takes, in MB. One number
-# for nginx and the server: nginx must not sit below what the server accepts.
-# A product decision, so it is read here and never asked. Absent, the server
-# takes no such setting and nginx keeps its own default.
-MAX_UPLOAD_MB="$(pc server max_upload_mb '')"
-case "$MAX_UPLOAD_MB" in
-    '') ;;
-    *[!0-9]*|0) echo "ERROR: $DEFAULTS_FILE: [server] max_upload_mb must be a whole number of MB, got '$MAX_UPLOAD_MB'" >&2; exit 1 ;;
-esac
 
 # conf_safe <where> <value> — a value written into the conf between double
 # quotes, which a quote, a $ or a backquote would break out of.
@@ -317,183 +309,231 @@ conf_safe() {
         echo "ERROR: $DEFAULTS_FILE: $1 may not contain \", \$, \` or \\: $2" >&2; exit 1 ;;
     esac
 }
-for _k in app migrate bootstrap setup; do conf_safe "[server] $_k" "$(pc server "$_k" '')"; done
 
-# Placeholders in a service's settings, as native_deploy has them, filled with
-# what they are inside the container: <data> the data directory, <server_url>
-# the server as the services beside it reach it.
+valid_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+
+# <data> in a value is the app's data folder, /data inside every container.
 container_value() {
     local v="$1"
-    v="${v//<data>/\/data}"; v="${v//<server_url>/http:\/\/server:8000}"; v="${v//<shared>/\/shared}"
+    v="${v//<data>/\/data}"
     printf '%s' "$v"
 }
 
-# svc_port_var <env> <service> — the host conf variable of that host port.
-svc_port_var() { printf '%s_PORT_%s' "$1" "${2//-/_}"; }
-
-# env_value <env> <value> — container_value, and <port.<service>> filled with
-# that service's host port in <env>. A placeholder naming no service with a
-# port is an error, not a literal left for the server to choke on.
-env_value() {
-    local e="$1" v; v="$(container_value "$2")"
-    local n pv
-    for n in "${PORTED_SERVICES[@]}"; do
-        pv="$(svc_port_var "$e" "$n")"; v="${v//<port.$n>/${!pv}}"
-    done
-    printf '%s' "$v"
-}
-
-# [server] shared = ro | rw: the directory every deployment on this host
-# shares, mounted at /shared (<shared>). One service publishes a file there, a
-# public key, that the others read: rw for it, ro for them.
-SHARED_MODE="$(pc server shared '')"
-case "$SHARED_MODE" in ''|ro|rw) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] shared must be ro or rw, not '$SHARED_MODE'" >&2; exit 1 ;; esac
-
-# database_url: where the server's database is, in [server] for every
-# environment or in [env.<env>] for one. What it names decides what is deployed:
-#   sqlite:///<data>/... or sqlite:///<shared>/...   a file in a directory the
-#       server has mounted; no database container
-#   postgresql://... (any driver), or @<pass entry> holding one: a database on
-#       the network, reached as it is; no database container
-#   absent: a PostgreSQL container beside the server, as always.
-# Every environment names the same kind, so the stack has one shape.
-db_url_of() { printf '%s' "${PC[env.$1.database_url]:-${PC[server.database_url]:-}}"; }
-db_kind_of() {
-    case "$1" in
-        '') printf postgres ;;
-        sqlite:///*|sqlite+*:///*) printf sqlite ;;
-        @*|postgres://*|postgresql://*|postgresql+*://*) printf external ;;
-        *) return 1 ;;
-    esac
-}
-DATABASE_KIND=""
+# db_type: the database's type, for every environment. db_url in
+# [env.<env>] names that environment's database when the default does not fit:
+#   sqlite    left out: sqlite:///<data>/db/sqlite_db.db. Given: a file under
+#             <data>/db/ only, so it lives with the data.
+#   postgres  left out: a PostgreSQL container for the environment, with its
+#             postgres_password. Given: a pass entry holding the full URL, or
+#             a postgresql:// URL without a password, and no container.
+# The kind decided here, per environment: sqlite, postgres (a container) or
+# external (a database the deploy does not run).
+DB_TYPE="$(pc product db_type)"
+case "$DB_TYPE" in sqlite|postgres) ;; *) die "[product] db_type must be sqlite or postgres, got '$DB_TYPE'" ;; esac
+declare -A DB_KIND DB_URL
 for e in "${KNOWN_ENVS[@]}"; do
-    _u="$(db_url_of "$e")"
-    conf_safe "[env.$e] database_url" "$_u"
-    _k="$(db_kind_of "$_u")" || {
-        echo "ERROR: $DEFAULTS_FILE: database_url for $e must be sqlite:///<path>, a postgresql:// URL" >&2
-        echo "       or @<pass entry> holding one, got: $_u" >&2; exit 1; }
-    [ -z "$DATABASE_KIND" ] || [ "$DATABASE_KIND" = "$_k" ] || {
-        echo "ERROR: $DEFAULTS_FILE: database_url names a $DATABASE_KIND database for one environment and" >&2
-        echo "       a $_k one for $e; every environment's database is of one kind" >&2; exit 1; }
-    DATABASE_KIND="$_k"
-    case "$_k" in
-        sqlite)
-            # The file must be in a directory the server has mounted, or
-            # it would be lost with the container.
-            _p="$(container_value "$_u")"; _p="${_p#*:///}"
-            case "$_p" in
-                /data/*) ;;
-                /shared/*)
-                    [ "$SHARED_MODE" = rw ] || { echo "ERROR: $DEFAULTS_FILE: database_url for $e is in <shared>, which the server writes only with [server] shared = rw" >&2; exit 1; } ;;
-                *) echo "ERROR: $DEFAULTS_FILE: database_url for $e: a sqlite file goes under <data>/ or <shared>/, got: $_u" >&2; exit 1 ;;
-            esac ;;
-        external)
-            # A password in the config would be in every checkout of it.
-            case "$_u" in
-                *://*:*@*) echo "ERROR: $DEFAULTS_FILE: database_url for $e has a password in it; keep the URL in pass and write @<entry>" >&2; exit 1 ;;
-            esac ;;
-    esac
+    _u="${PC[env.$e.db_url]:-}"
+    conf_safe "[env.$e] db_url" "$_u"
+    if [ "$DB_TYPE" = sqlite ]; then
+        [ -n "$_u" ] || _u='sqlite:///<data>/db/sqlite_db.db'
+        [[ "$_u" =~ ^sqlite:///\<data\>/db/[^/].* ]] && [[ "$_u" != *..* ]] \
+            || die "[env.$e] db_url: a sqlite file goes under <data>/db/ (sqlite:///<data>/db/<file>), got: $_u"
+        DB_KIND[$e]=sqlite
+    elif [ -z "$_u" ]; then
+        DB_KIND[$e]=postgres
+    else
+        case "$_u" in
+            @*) ;;
+            postgresql://*|postgresql+*://*|postgres://*)
+                case "$_u" in *://*:*@*) die "[env.$e] db_url has a password in it; keep the URL in pass and write @<entry>" ;; esac ;;
+            *) die "[env.$e] db_url must be a pass entry (@...) or a postgresql:// URL, got: $_u" ;;
+        esac
+        DB_KIND[$e]=external
+    fi
+    DB_URL[$e]="$_u"
+    if [ "${DB_KIND[$e]}" = postgres ]; then
+        [ -n "${PC[env.$e.postgres_password]:-}" ] \
+            || die "[env.$e] postgres_password is required: db_type is postgres and no db_url is given," \
+                   "so the deploy runs a PostgreSQL container for $e."
+    elif [ -n "${PC[env.$e.postgres_password]+x}" ]; then
+        die "[env.$e] postgres_password, but there is no PostgreSQL container for $e" \
+            "(db_type $DB_TYPE${PC[env.$e.db_url]:+, db_url given}). Remove it."
+    fi
 done
 
-# [server] network = shared: join the network every deployment on this host
-# shares, where each container is reached by its name, which is its
-# environment's own: every environment of every product runs side by side, and
-# a caller names the one it means.
-SERVER_NETWORK="$(pc server network '')"
-case "$SERVER_NETWORK" in ''|own|shared) ;; *) echo "ERROR: $DEFAULTS_FILE: [server] network must be own or shared, not '$SERVER_NETWORK'" >&2; exit 1 ;; esac
-[ "$SERVER_NETWORK" = own ] && SERVER_NETWORK=""
-
-# [mounts]: <label> = <host path>:<container path>[:ro]. A host path starts at
-# / or ~ (this host's home), or at ./ for a directory kept beside the product
-# config (a broker's configuration); the container path is absolute and not
-# one the tooling mounts itself.
-# mount_spec <where> <spec> — checks one, and sets MOUNT_SPEC to it with the
-# host path made absolute.
+# A host path starts at / or ~ (this host's home), or at ./ for a folder kept
+# beside the product config (a broker's configuration).
+# host_path <where> <path> — sets HOST_PATH to it, made absolute.
+host_path() {
+    case "$2" in
+        "~"|"~/"*) HOST_PATH="$HOME${2#\~}" ;;
+        /*) HOST_PATH="$2" ;;
+        ./*) HOST_PATH="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/${2#./}" ;;
+        *) die "$1: the host path must start with /, ~ or ./: $2" ;;
+    esac
+}
+# A container path the deploy uses itself, or one below it, is not given away.
+tooling_path() {
+    case "$1" in
+        /|/app|/app/*|/data|/data/*|/run|/run/*|/srv/packs|/srv/packs/*|/srv/pyenv|/srv/pyenv/*) return 0 ;;
+    esac
+    return 1
+}
+# mount_spec <where> <spec> — <host path>:<container path>[:ro]: checks one,
+# and sets MOUNT_SPEC to it with the host path made absolute.
 mount_spec() {
     local where="$1" _m="$2" _h _c _o _x
     conf_safe "$where" "$_m"
     IFS=: read -r _h _c _o _x <<<"$_m"
-    case "$_h" in
-        "~"|"~/"*) _h="$HOME${_h#\~}" ;;
-        /*) ;;
-        ./*) _h="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/${_h#./}" ;;
-        *) echo "ERROR: $DEFAULTS_FILE: $where: the host path must start with /, ~ or ./: $_m" >&2; exit 1 ;;
-    esac
-    case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: $where: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the container path must be absolute: $_m" >&2; exit 1 ;; esac
-    case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the only option is ro: $_m" >&2; exit 1 ;; esac
-    [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: $where: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
+    host_path "$where" "$_h"; _h="$HOST_PATH"
+    case "$_c" in /*) ;; *) die "$where: the container path must be absolute: $_m" ;; esac
+    tooling_path "${_c%/}" && die "$where: $_c is the tooling's own"
+    case "$_o" in ''|ro) ;; *) die "$where: the only option is ro: $_m" ;; esac
+    [ -z "$_x" ] || die "$where: <host path>:<container path>[:ro], got: $_m"
     MOUNT_SPEC="$_h:$_c${_o:+:$_o}"
 }
-MOUNTS=()
-for _k in ${PC_KEYS[mounts]:-}; do
-    mount_spec "[mounts] $_k" "${PC[mounts.$_k]}"
-    MOUNTS+=("$MOUNT_SPEC")
+# mount.<label> in [product], for every environment; the same label in
+# [env.<env>] replaces it there. uploads, static and db are reserved: a host
+# path only, for a folder the app always sees at /data/uploads, /data/static
+# and /data/db (db: the PostgreSQL container's data with a container).
+declare -A ENV_MOUNTS ENV_RESERVED
+for e in "${KNOWN_ENVS[@]}"; do
+    _labels=()
+    for _k in ${PC_KEYS[product]:-} ${PC_KEYS[env.$e]:-}; do
+        case "$_k" in mount.*) ;; *) continue ;; esac
+        case " ${_labels[*]} " in *" ${_k#mount.} "*) ;; *) _labels+=("${_k#mount.}") ;; esac
+    done
+    ENV_MOUNTS[$e]=""
+    for _l in ${_labels[@]+"${_labels[@]}"}; do
+        if [ -n "${PC[env.$e.mount.$_l]+x}" ]; then _where="[env.$e] mount.$_l"; _m="${PC[env.$e.mount.$_l]}"
+        else _where="[product] mount.$_l"; _m="${PC[product.mount.$_l]}"; fi
+        [[ "$_l" =~ ^[a-z][a-z0-9_-]*$ ]] \
+            || die "$_where: a label is lowercase letters, digits, - and _, starting with a letter"
+        [ -n "$_m" ] || die "$_where is empty"
+        case "$_l" in
+            uploads|static|db)
+                conf_safe "$_where" "$_m"
+                case "$_m" in *:*) die "$_where takes a host path only, without a container path or :ro: $_m" ;; esac
+                if [ "$_l" = db ] && [ "${DB_KIND[$e]}" = external ]; then
+                    die "$_where: the database is not on this host (db_url is given), so there is nothing to mount"
+                fi
+                host_path "$_where" "$_m"; ENV_RESERVED[$e.$_l]="$HOST_PATH" ;;
+            *)
+                mount_spec "$_where" "$_m"
+                ENV_MOUNTS[$e]="${ENV_MOUNTS[$e]}${ENV_MOUNTS[$e]:+$'\n'}$MOUNT_SPEC" ;;
+        esac
+    done
 done
-# [service.<name>]: a service beside the server.
-#   image    a published image (eclipse-mosquitto:2); without one, the
-#            server's own image, with the server's settings, secrets and mounts
-#   command  what it runs (required on the server's image)
-#   start    before: the server waits for it (healthy, if it has a health
-#            check); after (default): it waits for the server to be healthy
-#   health   a shell command that succeeds once it is ready
-#   replicas how many (default 1); gpu = true gives it the host's GPU
-#   mounts   on a published image: what it is given from the host, in
-#            [mounts]' form, space-separated (its configuration, say)
-#   port     the port it listens on inside its container: it is published
-#            on a host port, port.<name> in each [env.<env>], on every
-#            interface (nginx fronts the server, and carries only HTTP).
-#            <port.<name>> in a [server_env] value is that host port.
-# Every other key is a setting for that service alone, upper-cased like the
-# server's. A service on a published image gets those and nothing else.
-valid_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
-SERVICE_NAMES=(); PORTED_SERVICES=()
+
+# A name of one's choosing: <name>, <label> and worker ids.
+name_ok() { [[ "$1" =~ ^[a-z][a-z0-9_-]*$ ]]; }
+# Its shell-variable form, in the host conf.
+var_of() { printf '%s' "${1//-/_}"; }
+
+# [worker.<name>]: a process beside the server, from the server's image, one
+# container per id. ids and command are required, gpu optional.
+WORKER_KINDS=(); declare -A WORKER_OF_ID
+_gpu_kind=""
 for _s in "${PC_SECTIONS[@]}"; do
-    case "$_s" in service.*) ;; *) continue ;; esac
-    _n="${_s#service.}"
-    _img="${PC[$_s.image]:-}"
-    [ -n "$_img" ] || [ -n "${PC[$_s.command]:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] runs on the server's image, so it must set command" >&2; exit 1; }
-    case "$_img" in *[!a-zA-Z0-9./:@_-]*) echo "ERROR: $DEFAULTS_FILE: [$_s] image must be an image reference, got '$_img'" >&2; exit 1 ;; esac
-    case "${PC[$_s.start]:-after}" in before|after) ;; *) echo "ERROR: $DEFAULTS_FILE: [$_s] start must be before or after, not '${PC[$_s.start]}'" >&2; exit 1 ;; esac
-    _r="${PC[$_s.replicas]:-1}"
-    case "$_r" in ''|*[!0-9]*|0) echo "ERROR: $DEFAULTS_FILE: [$_s] replicas must be a whole number from 1, got '$_r'" >&2; exit 1 ;; esac
-    # gpu = true: the service gets this host's GPU. One GPU service per host,
-    # so one replica of one service at most.
+    case "$_s" in worker.*) ;; *) continue ;; esac
+    _n="${_s#worker.}"
+    name_ok "$_n" || die "[$_s]: a worker name is lowercase letters, digits, - and _, starting with a letter"
+    for _k in ${PC_KEYS[$_s]:-}; do
+        case "$_k" in ids|command|gpu) ;; *) die "[$_s] $_k is not a worker setting (ids, command, gpu)." \
+            "A setting for its workers goes in [worker_env.$_n]." ;; esac
+    done
+    [ -n "${PC[$_s.ids]:-}" ] || die "[$_s] needs ids: the worker ids, one container each"
+    [ -n "${PC[$_s.command]:-}" ] || die "[$_s] needs command: the server repo's console script it runs"
+    conf_safe "[$_s] command" "${PC[$_s.command]}"
+    _ids=()
+    for _id in $(printf '%s' "${PC[$_s.ids]}" | tr ',' ' '); do
+        name_ok "$_id" || die "[$_s] ids: '$_id' is not a worker id (lowercase letters, digits, - and _, starting with a letter)"
+        case "$_id" in server|db) die "[$_s] ids: $_id is taken by the deploy's own services" ;; esac
+        [ -z "${WORKER_OF_ID[$(var_of "$_id")]:-}" ] || die "[$_s] ids: $_id is used twice"
+        WORKER_OF_ID[$(var_of "$_id")]="$_n"; _ids+=("$_id")
+    done
     case "${PC[$_s.gpu]:-false}" in
         false) ;;
         true)
-            [ "$_r" = 1 ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] a gpu service runs once (replicas = 1)" >&2; exit 1; }
-            [ -z "${_gpu_svc:-}" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] and [service.$_gpu_svc] both want the GPU; a host runs one GPU service" >&2; exit 1; }
-            _gpu_svc="$_n" ;;
-        *) echo "ERROR: $DEFAULTS_FILE: [$_s] gpu must be true or false, not '${PC[$_s.gpu]}'" >&2; exit 1 ;;
+            [ ${#_ids[@]} = 1 ] || die "[$_s] gpu = true needs a single id: a host has one GPU"
+            [ -z "$_gpu_kind" ] || die "[$_s] and [worker.$_gpu_kind] both want the GPU; gpu is allowed in one [worker.<name>]"
+            _gpu_kind="$_n" ;;
+        *) die "[$_s] gpu must be true or false, not '${PC[$_s.gpu]}'" ;;
     esac
-    if [ -n "${PC[$_s.port]+x}" ]; then
-        valid_port "${PC[$_s.port]}" || { echo "ERROR: $DEFAULTS_FILE: [$_s] port must be a port number, got '${PC[$_s.port]}'" >&2; exit 1; }
-        [ "$_r" = 1 ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] a service with a port runs once (replicas = 1)" >&2; exit 1; }
-        PORTED_SERVICES+=("$_n")
-    fi
-    if [ -n "${PC[$_s.mounts]+x}" ]; then
-        [ -n "$_img" ] || { echo "ERROR: $DEFAULTS_FILE: [$_s] mounts: a service on the server's image has the server's [mounts]" >&2; exit 1; }
-        declare -a "SERVICE_MOUNTS_${_n//-/_}=()"
-        for _m in ${PC[$_s.mounts]}; do
-            mount_spec "[$_s] mounts" "$_m"
-            eval "SERVICE_MOUNTS_${_n//-/_}+=(\"\$MOUNT_SPEC\")"
-        done
-    fi
-    for _k in ${PC_KEYS[$_s]:-}; do
-        conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
-        case "${PC[$_s.$_k]}" in *'<port.'*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: <port.…> is a host port, for the server's settings ([server_env]); a service beside it reaches another by name" >&2; exit 1 ;; esac
-        case "${PC[$_s.$_k]}" in @*) echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: a service takes no secrets of its own; one on the server's image has the server's" >&2; exit 1 ;; esac
-    done
-    SERVICE_NAMES+=("$_n")
+    declare -a "WORKER_IDS_$(var_of "$_n")=(${_ids[*]})"
+    WORKER_KINDS+=("$_n")
 done
-# uv extras, comma-separated as native_deploy takes them.
-SERVER_EXTRAS="$(pc server extras '')"; SERVER_EXTRAS="${SERVER_EXTRAS// /}"
-case "$SERVER_EXTRAS" in *[!a-z0-9,_-]*) echo "ERROR: $DEFAULTS_FILE: [server] extras must be comma-separated names, got '$SERVER_EXTRAS'" >&2; exit 1 ;; esac
+for _s in "${PC_SECTIONS[@]}"; do
+    case "$_s" in worker_env.*) ;; *) continue ;; esac
+    _n="${_s#worker_env.}"
+    for e in "${KNOWN_ENVS[@]}"; do [ "${_n%.$e}" != "$_n" ] && _n="${_n%.$e}"; done
+    case " ${WORKER_KINDS[*]} " in *" $_n "*) ;; *) die "[$_s], but there is no [worker.$_n]" ;; esac
+done
+
+# dep.<name>: a service the app depends on. [product] dep.<name>.env names the
+# variable that holds its address for the app; each environment sets
+# dep.<name>.url (its address: nothing is started) or dep.<name>.compose (a
+# compose file beside the config with one service, <name>, which the deploy
+# runs), or neither (nothing at all).
+DEP_NAMES=()
+for _k in ${PC_KEYS[product]:-}; do
+    case "$_k" in dep.*) ;; *) continue ;; esac
+    _n="${_k#dep.}"; _f="${_n##*.}"; _n="${_n%.*}"
+    [ "$_f" = env ] && [ "$_n" != "${_k#dep.}" ] || die "[product] $_k: a dependency is dep.<name>.env in [product]"
+    name_ok "$_n" || die "[product] $_k: a dependency's name is lowercase letters, digits, - and _, starting with a letter"
+    case "$_n" in server|db) die "[product] $_k: $_n is taken by the deploy's own services" ;; esac
+    [ -z "${WORKER_OF_ID[$(var_of "$_n")]:-}" ] || die "[product] $_k: $_n is also a worker id"
+    [[ "${PC[product.$_k]}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "[product] $_k must name an environment variable, got '${PC[product.$_k]}'"
+    DEP_NAMES+=("$_n")
+done
+declare -A DEP_URL DEP_COMPOSE
+for e in "${KNOWN_ENVS[@]}"; do
+    for _k in ${PC_KEYS[env.$e]:-}; do
+        case "$_k" in dep.*) ;; *) continue ;; esac
+        _n="${_k#dep.}"; _f="${_n##*.}"; _n="${_n%.*}"
+        case " ${DEP_NAMES[*]} " in *" $_n "*) ;; *) die "[env.$e] $_k, but [product] has no dep.$_n.env" ;; esac
+        _v="${PC[env.$e.$_k]}"; conf_safe "[env.$e] $_k" "$_v"
+        case "$_f" in
+            url) [ -n "$_v" ] || die "[env.$e] $_k is empty"; DEP_URL[$e.$_n]="$_v" ;;
+            compose)
+                host_path "[env.$e] $_k" "$_v"
+                [ -f "$HOST_PATH" ] || die "[env.$e] $_k: no such file: $HOST_PATH"
+                DEP_COMPOSE[$e.$_n]="$HOST_PATH" ;;
+            *) die "[env.$e] $_k: a dependency takes dep.$_n.url or dep.$_n.compose" ;;
+        esac
+    done
+    for _n in ${DEP_NAMES[@]+"${DEP_NAMES[@]}"}; do
+        [ -n "${DEP_URL[$e.$_n]:-}" ] && [ -n "${DEP_COMPOSE[$e.$_n]:-}" ] \
+            && die "[env.$e] sets both dep.$_n.url and dep.$_n.compose; at most one"
+    done
+done
+
+# uv_extras: comma-separated, [product] for every environment, and
+# [env.<env>] adding to it for one.
+extras_of() {  # extras_of <env> — product's, then the environment's, no repeats
+    local out=() x
+    for x in $(printf '%s,%s' "${PC[product.uv_extras]:-}" "${PC[env.$1.uv_extras]:-}" | tr ', ' '\n\n'); do
+        case " ${out[*]} " in *" $x "*) ;; *) out+=("$x") ;; esac
+    done
+    local IFS=,; printf '%s' "${out[*]}"
+}
+for _s in product env.prod env.beta env.dev; do
+    case "${PC[$_s.uv_extras]:-}" in *[!a-z0-9,_\ -]*)
+        die "[$_s] uv_extras must be comma-separated extra names, got '${PC[$_s.uv_extras]}'" ;; esac
+done
+
 
 PRODUCT_PROJECT="$(pc product project)"
 PRODUCT_GIT_URL="$(pc product git_url)"
-PRODUCT_STACK_PREFIX="$(pc product company_id '')"
+PRODUCT_STACK_PREFIX="$(pc product company_id cloudonlanapps)"
+# They name containers, folders and compose projects.
+[[ "$PRODUCT_PROJECT" =~ ^[a-z][a-z0-9_]*$ ]] \
+    || die "[product] project must be lowercase letters, digits and _, starting with a letter: '$PRODUCT_PROJECT'"
+[[ "$PRODUCT_STACK_PREFIX" =~ ^[a-z][a-z0-9_]*$ ]] \
+    || die "[product] company_id must be lowercase letters, digits and _, starting with a letter: '$PRODUCT_STACK_PREFIX'"
+# The token that clones git_url, for every environment: they all clone the
+# same repo.
+GIT_TOKEN="$(pc product git_token '')"
 
 # The image is built by cloning over http(s), with the token handed to git by
 # an askpass helper. An ssh URL would need a key inside the build.
@@ -506,31 +546,40 @@ esac
 # more values to get wrong for no decision gained.
 PRODUCT_CONF_NAME="host_${PRODUCT_PROJECT}_server.conf"
 
+# The keys an [env.<env>] takes. Anything else is a setting for the app, which
+# goes in [server_env.<env>].
+ENV_KEYS=" branch ref port websites domain db_url uv_extras use_host_venv bootstrap_password postgres_password "
 # Every environment must be fully described, so a host cannot select one that
 # turns out to be half-configured.
 for e in "${KNOWN_ENVS[@]}"; do
+    for _k in ${PC_KEYS[env.$e]:-}; do
+        case "$ENV_KEYS" in *" $_k "*) continue ;; esac
+        case "$_k" in
+            mount.*|dep.*) continue ;;
+            port.*) die "[env.$e] $_k is no longer read. A dependency's compose file publishes its" \
+                        "own port (dep.<name>.compose)." ;;
+            secret_key) die "[env.$e] secret_key is no longer read. Put it in [server_env.$e] as" \
+                            "secret_key = @<pass entry>: the app still gets /run/secrets/secret_key." ;;
+            git_token|github_token) die "[env.$e] $_k is no longer read. The token that clones the server repo" \
+                            "is [product] git_token, one for every environment." ;;
+            database_url) die "[env.$e] database_url is now db_url (see [product] db_type)." ;;
+        esac
+        die "[env.$e] $_k is not an environment setting. A setting for the app goes in [server_env.$e]."
+    done
     # prod and beta must track a branch so they can move forward; only dev may
     # be pinned to a tag or a commit, so only dev takes a `ref`.
     if [ "$e" = dev ]; then
         [ -n "${PC[env.$e.ref]+x}" ] || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] ref" >&2; exit 1; }
+        [ -n "${PC[env.$e.branch]+x}" ] && die "[env.dev] uses 'branch'; dev names a branch, tag or commit as 'ref'."
     else
         [ -n "${PC[env.$e.branch]+x}" ] || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] branch" >&2; exit 1; }
         [ -n "${PC[env.$e.ref]+x}" ] && { echo "ERROR: [env.$e] uses 'ref'; only dev may be pinned to a tag or commit. Use 'branch'." >&2; exit 1; }
     fi
     [ -n "${PC[env.$e.port]+x}" ]   || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] port" >&2; exit 1; }
-    for _k in ${PC_KEYS[env.$e]:-}; do
-        case "$_k" in port.*) ;; *) continue ;; esac
-        case " ${PORTED_SERVICES[*]} " in
-            *" ${_k#port.} "*) valid_port "${PC[env.$e.$_k]}" || { echo "ERROR: $DEFAULTS_FILE: [env.$e] $_k must be a port number, got '${PC[env.$e.$_k]}'" >&2; exit 1; } ;;
-            *) echo "ERROR: $DEFAULTS_FILE: [env.$e] $_k, but [service.${_k#port.}] has no port" >&2; exit 1 ;;
-        esac
-    done
-    for _n in "${PORTED_SERVICES[@]}"; do
-        [ -n "${PC[env.$e.port.$_n]+x}" ] || { echo "ERROR: $DEFAULTS_FILE: [service.$_n] has a port, so [env.$e] needs port.$_n" >&2; exit 1; }
-    done
-    if [ "$DATABASE_KIND" != postgres ] && [ -n "${PC[env.$e.postgres_password]+x}" ]; then
-        echo "ERROR: $DEFAULTS_FILE: [env.$e] postgres_password, but database_url names the database ($DATABASE_KIND)" >&2; exit 1
-    fi
+    valid_port "${PC[env.$e.port]}" || die "[env.$e] port must be a port number, got '${PC[env.$e.port]}'"
+    # dev always allows any website (CORS *).
+    [ "$e" = dev ] && [ -n "${PC[env.dev.websites]+x}" ] \
+        && die "[env.dev] websites: dev always allows any website. Remove the key."
     # websites = *: any origin may call the API (#77), for testing on a LAN
     # without a domain. Only alone: "*" in a list would read as a domain.
     case ",$(pc "env.$e" websites '' | tr -d ' ')," in
@@ -547,23 +596,42 @@ for e in "${KNOWN_ENVS[@]}"; do
     case "$(pc "env.$e" use_host_venv false)" in true|false) ;; *)
         echo "ERROR: $DEFAULTS_FILE: [env.$e] use_host_venv must be true or false, got '${PC[env.$e.use_host_venv]}'" >&2; exit 1 ;;
     esac
-    if [ -n "${PC[env.$e.git_token]:-}" ] && [ -n "${PC[env.$e.github_token]:-}" ]; then
-        echo "ERROR: $DEFAULTS_FILE: [env.$e] sets both git_token and github_token; keep git_token" >&2; exit 1
-    fi
-done
-
-# <port.<name>> must name a service with a port: checked here, so a typo is
-# refused before anything is asked rather than reaching the server as text.
-for _s in server_env $(for e in "${KNOWN_ENVS[@]}"; do echo "server_env.$e"; done); do
-    for _k in ${PC_KEYS[$_s]:-}; do
-        _v="${PC[$_s.$_k]}"
-        while [[ "$_v" == *'<port.'* ]]; do
-            _v="${_v#*<port.}"; _n="${_v%%>*}"
-            case " ${PORTED_SERVICES[*]} " in *" $_n "*) ;; *)
-                echo "ERROR: $DEFAULTS_FILE: [$_s] $_k: <port.$_n> names no service with a port" >&2; exit 1 ;; esac
-        done
+    # The secrets this tooling reads itself are pass entries.
+    for _k in bootstrap_password postgres_password; do
+        [ -z "${PC[env.$e.$_k]:-}" ] && continue
+        case "${PC[env.$e.$_k]}" in @?*) ;; *) die "[env.$e] $_k must be a pass entry (@<entry>)" ;; esac
     done
 done
+case "${GIT_TOKEN:-@x}" in @?*) ;; *) die "[product] git_token must be a pass entry (@<entry>)" ;; esac
+
+
+# [server_env] and [worker_env]: the app's settings, passed as they are. A
+# key is the variable's name in lowercase. A key the deploy sets itself is
+# refused, so a setting cannot quietly replace it.
+RESERVED_ENV=" project_name environment data_dir upload_dir static_dir cors_allowed_origins database_url bootstrap_password postgres_password postgres_db postgres_user worker_id server_url "
+for _n in ${DEP_NAMES[@]+"${DEP_NAMES[@]}"}; do
+    _v="${PC[product.dep.$_n.env]}"; RESERVED_ENV="$RESERVED_ENV${_v,,} "
+done
+for _s in "${PC_SECTIONS[@]}"; do
+    case "$_s" in server_env|server_env.*|worker_env.*) ;; *) continue ;; esac
+    for _k in ${PC_KEYS[$_s]:-}; do
+        [[ "$_k" =~ ^[a-z_][a-z0-9_]*$ ]] \
+            || die "[$_s] $_k: a key is an environment variable's name, in lowercase letters, digits and _"
+        case "$RESERVED_ENV" in *" $_k "*)
+            die "[$_s] $_k is set by the deploy itself (docs/user_manual.conf, \"What the app is" \
+                "given\"), so it cannot be a setting." ;;
+        esac
+        conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
+    done
+done
+
+# [product] nginx: the nginx scripts' file, checked here so a mistake shows
+# at setup and not under sudo. The deploy does not read it.
+if [ -n "${PC[product.nginx]+x}" ]; then
+    _nf="$(nginx_file_of "$DEFAULTS_FILE")" || exit 1
+    [ -n "$_nf" ] || die "[product] nginx is empty"
+    nginx_settings "$_nf" >/dev/null || exit 1
+fi
 
 CONF="$DIR/$PRODUCT_CONF_NAME"
 
@@ -633,11 +701,11 @@ vminor() { printf '%s' "$1" | cut -d. -f1-2; }
 # Before any question, so a wrong config is caught before its questions are
 # answered. The name is the server repo's PRODUCT_NAME on main, the default
 # branch of every server repo; no environment is chosen yet, so the first token
-# any environment names is used. The club a club server is for comes from
-# [server_env] club_name. Under --yes nothing is asked and nothing is fetched.
+# any environment names is used. Under --yes nothing is asked and nothing is
+# fetched.
 if [ "$ASSUME_YES" != 1 ] && tty_ok; then
     _tok=""
-    for e in "${KNOWN_ENVS[@]}"; do _tok="$(env_token "$e")"; [ -z "$_tok" ] || break; done
+    _tok="$GIT_TOKEN"
     echo "==> Reading the product's name from $PRODUCT_GIT_URL (main)"
     _rc=0; PRODUCT_DISPLAY_NAME="$(fetch_server_file "$PRODUCT_GIT_URL" main "$_tok" PRODUCT_NAME)" || _rc=$?
     case "$_rc" in
@@ -649,10 +717,8 @@ if [ "$ASSUME_YES" != 1 ] && tty_ok; then
            exit 1 ;;
         *) echo "ERROR: could not read PRODUCT_NAME from $PRODUCT_GIT_URL at main" >&2; exit 1 ;;
     esac
-    _club="$(pc server_env club_name '')"
     echo > /dev/tty
-    printf 'Deploy `%s`%s from %s? [Y/n]: ' "$PRODUCT_DISPLAY_NAME" \
-        "$([ -n "$_club" ] && printf ' of %s' "$_club")" "$DEFAULTS_FILE" > /dev/tty
+    printf 'Deploy `%s` from %s? [Y/n]: ' "$PRODUCT_DISPLAY_NAME" "$DEFAULTS_FILE" > /dev/tty
     read -r _go < /dev/tty || true
     case "${_go:-Y}" in [nN]*) echo "Aborted."; exit 1 ;; esac
 fi
@@ -722,12 +788,6 @@ resolve_answers() {
         OLD_PORT[$e]="${!pv:-}"
         [ -n "${!pv:-}" ] || printf -v "$pv" '%s' "$(pc "env.$e" port)"
         [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"   # ask() honours ASSUME_YES
-        for _n in "${PORTED_SERVICES[@]}"; do
-            pv="$(svc_port_var "$e" "$_n")"
-            [ -n "${!pv:-}" ] || printf -v "$pv" '%s' "$(pc "env.$e" "port.$_n")"
-            [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}, service $_n"
-            valid_port "${!pv}" || { echo "ERROR: $pv must be a port number, got '${!pv}'" >&2; exit 1; }
-        done
     done
     return 0
 }
@@ -752,59 +812,35 @@ render_conf() {
     echo "# whether a re-run must ask about settings added since."
     echo "CONF_SCHEMA_VERSION=\"$TARGET_VERSION\""
     echo
+    echo "# The version of the product config standard this conf was written for"
+    echo "# (docs/user_manual.conf). The deploy refuses a conf without it."
+    echo "CONF_FORMAT=\"$CONF_FORMAT\""
+    echo
     echo "PROJECT=\"$PRODUCT_PROJECT\""
     echo "GIT_URL=\"$PRODUCT_GIT_URL\""
 
-    [ -n "${PRODUCT_STACK_PREFIX:-}" ] && echo "STACK_PREFIX=\"$PRODUCT_STACK_PREFIX\""
+    echo "STACK_PREFIX=\"$PRODUCT_STACK_PREFIX\""
     # Only when it is not the default, so a postgres product's conf is unchanged.
-    [ "$DATABASE_KIND" != postgres ] && echo "DATABASE_KIND=\"$DATABASE_KIND\""
-    [ -n "$SERVER_EXTRAS" ] && echo "SERVER_EXTRAS=\"$SERVER_EXTRAS\""
-    [ -n "$SERVER_APP" ] && echo "SERVER_APP=\"$(container_value "$SERVER_APP")\""
-    [ -n "$SERVER_MIGRATE" ] && echo "SERVER_MIGRATE=\"$(container_value "$SERVER_MIGRATE")\""
-    [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""
-    [ -n "$SERVER_SETUP" ] && echo "SERVER_SETUP=\"$(container_value "$SERVER_SETUP")\""
-    [ -n "$SHARED_MODE" ] && echo "SHARED_MODE=\"$SHARED_MODE\""
-    [ -n "$SERVER_NETWORK" ] && echo "SERVER_NETWORK=\"$SERVER_NETWORK\""
-    if [ ${#MOUNTS[@]} -gt 0 ]; then
-        echo "MOUNTS=("
-        for _m in "${MOUNTS[@]}"; do echo "    \"$_m\""; done
-        echo ")"
-    fi
-    if [ ${#SERVICE_NAMES[@]} -gt 0 ]; then
+    [ -n "$GIT_TOKEN" ] && echo "GIT_TOKEN_PASS=\"$(pass_of "$GIT_TOKEN")\""
+    if [ ${#WORKER_KINDS[@]} -gt 0 ]; then
         echo
-        echo "# Services beside the server: a published image, or the server's own"
-        echo "# with the server's settings and secrets; each with its own settings."
-        echo "SERVICES=(${SERVICE_NAMES[*]})"
-        for _n in "${SERVICE_NAMES[@]}"; do
-            _v="SERVICE_${_n//-/_}"
-            [ -n "${PC[service.$_n.image]:-}" ] && echo "${_v}_IMAGE=\"${PC[service.$_n.image]}\""
-            [ -n "${PC[service.$_n.command]:-}" ] && echo "${_v}_COMMAND=\"$(container_value "${PC[service.$_n.command]}")\""
-            echo "${_v}_START=\"${PC[service.$_n.start]:-after}\""
-            [ -n "${PC[service.$_n.health]:-}" ] && echo "${_v}_HEALTH=\"${PC[service.$_n.health]}\""
-            echo "${_v}_REPLICAS=\"${PC[service.$_n.replicas]:-1}\""
-            [ "${PC[service.$_n.gpu]:-false}" = true ] && echo "${_v}_GPU=\"true\""
-            [ -n "${PC[service.$_n.port]:-}" ] && echo "${_v}_PORT=\"${PC[service.$_n.port]}\""
-            if [ -n "${PC[service.$_n.mounts]+x}" ]; then
-                _mv="SERVICE_MOUNTS_${_n//-/_}[@]"
-                echo "${_v}_MOUNTS=("
-                for _m in "${!_mv}"; do echo "    \"$_m\""; done
-                echo ")"
-            fi
-            echo "${_v}_ENV=("
-            for _k in ${PC_KEYS[service.$_n]}; do
-                case "$_k" in image|command|start|health|replicas|gpu|mounts|port) continue ;; esac
-                echo "    \"$(env_name "$_k")=$(container_value "${PC[service.$_n.$_k]}")\""
-            done
-            echo ")"
+        echo "# Workers, from the server's image: one container per id."
+        echo "WORKERS=(${WORKER_KINDS[*]})"
+        for _n in "${WORKER_KINDS[@]}"; do
+            _v="WORKER_$(var_of "$_n")"; _iv="WORKER_IDS_$(var_of "$_n")[@]"
+            echo "${_v}_IDS=(${!_iv})"
+            echo "${_v}_COMMAND=\"$(container_value "${PC[worker.$_n.command]}")\""
+            [ "${PC[worker.$_n.gpu]:-false}" = true ] && echo "${_v}_GPU=\"true\""
         done
     fi
-    # nginx caps the whole request, which is the file plus its multipart
-    # envelope, so it sits a little above the file limit the server enforces.
-    # Equal numbers would 413 an upload of exactly the permitted size.
-    [ -n "$MAX_UPLOAD_MB" ] && echo "NGINX_CLIENT_MAX_BODY_SIZE=\"$((MAX_UPLOAD_MB + 5))M\""
-    for k in ${PC_KEYS[nginx]:-}; do
-        echo "NGINX_$(env_name "$k")=\"${PC[nginx.$k]}\""
-    done
+    if [ ${#DEP_NAMES[@]} -gt 0 ]; then
+        echo
+        echo "# Dependencies, and the variable that gives the app each one's address."
+        echo "DEPS=(${DEP_NAMES[*]})"
+        for _n in "${DEP_NAMES[@]}"; do
+            echo "DEP_$(var_of "$_n")_ENV=\"$(env_name "${PC[product.dep.$_n.env]}")\""
+        done
+    fi
     echo
     echo "# Only the environments this host serves. An environment absent here"
     echo "# cannot be deployed from this machine, which is the point."
@@ -814,79 +850,75 @@ render_conf() {
         pv="${e}_PORT"; _sites="$(pc "env.$e" websites '')"
         echo "${e}_GIT_BRANCH=\"$(env_ref "$e")\""
         echo "${e}_PORT=\"${!pv}\""
-        for _n in "${PORTED_SERVICES[@]}"; do
-            _spv="$(svc_port_var "$e" "$_n")"; echo "$_spv=\"${!_spv}\""
-        done
         [ -n "$_sites" ] && echo "${e}_ALLOWED_WEBSITES=\"$_sites\""
         [ "$(pc "env.$e" use_host_venv false)" = true ] && echo "${e}_USE_HOST_VENV=\"true\""
-        # The API's own public name (#80): [env.<env>] domain, for nginx and
-        # its certificate, and the deploy binds the port to 127.0.0.1 for it.
-        # No domain: no nginx, and the port listens on every interface.
-        _api_domain="$(pc "env.$e" domain '')"
-        [ -n "$_api_domain" ] && echo "${e}_API_DOMAIN=\"$_api_domain\""
-        if [ "$DATABASE_KIND" = postgres ]; then
-            echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" bootstrap_password)")\""
-            echo "${e}_POSTGRES_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" postgres_password)")\""
-            echo "${e}_SECRET_KEY_PASS=\"$(pass_of "$(pc "env.$e" secret_key)")\""
-        else
-            # The database the config names: a secret when it is in pass, the
-            # URL as the server sees it otherwise.
-            _u="$(db_url_of "$e")"
-            case "$_u" in
-                '') ;;
-                @*) echo "${e}_DATABASE_URL_PASS=\"$(pass_of "$_u")\"" ;;
-                *)  echo "${e}_DATABASE_URL=\"$(container_value "$_u")\"" ;;
-            esac
-            # No database password, and the other two only for a server that
-            # seeds an admin or signs tokens.
-            _bp="$(pc "env.$e" bootstrap_password '')"; _sk="$(pc "env.$e" secret_key '')"
-            [ -n "$_bp" ] && echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$_bp")\""
-            [ -n "$_sk" ] && echo "${e}_SECRET_KEY_PASS=\"$(pass_of "$_sk")\""
+        # Where the port listens (#80): with a domain, nginx serves it and
+        # the port is on 127.0.0.1 only. Without, on every interface. The
+        # domain itself is read by the nginx scripts, from the product config.
+        if [ -n "$(pc "env.$e" domain '')" ]; then echo "${e}_BIND=\"local\""; else echo "${e}_BIND=\"all\""; fi
+        # The database: its kind, and its URL or the pass entry holding it.
+        echo "${e}_DATABASE_KIND=\"${DB_KIND[$e]}\""
+        case "${DB_URL[$e]}" in
+            '') ;;
+            @*) echo "${e}_DATABASE_URL_PASS=\"$(pass_of "${DB_URL[$e]}")\"" ;;
+            *)  echo "${e}_DATABASE_URL=\"$(container_value "${DB_URL[$e]}")\"" ;;
+        esac
+        [ "${DB_KIND[$e]}" = postgres ] && echo "${e}_POSTGRES_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" postgres_password)")\""
+        _bp="$(pc "env.$e" bootstrap_password '')"
+        [ -n "$_bp" ] && echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$_bp")\""
+        _x="$(extras_of "$e")"
+        [ -n "$_x" ] && echo "${e}_UV_EXTRAS=\"$_x\""
+        # The mounts: the reserved folders moved off the data folder, and the
+        # others, <host path>:<container path>[:ro].
+        for _l in uploads static db; do
+            [ -n "${ENV_RESERVED[$e.$_l]:-}" ] && echo "${e}_MOUNT_${_l^^}=\"${ENV_RESERVED[$e.$_l]}\""
+        done
+        if [ -n "${ENV_MOUNTS[$e]}" ]; then
+            echo "${e}_MOUNTS=("
+            while IFS= read -r _m; do echo "    \"$_m\""; done <<< "${ENV_MOUNTS[$e]}"
+            echo ")"
         fi
-        # Only a private repository needs a token; a public one is cloned
-        # anonymously, so an environment may name none.
-        _tok="$(env_token "$e")"
-        [ -n "$_tok" ] && echo "${e}_GITHUB_TOKEN_PASS=\"$(pass_of "$_tok")\""
+        for _n in ${DEP_NAMES[@]+"${DEP_NAMES[@]}"}; do
+            [ -n "${DEP_URL[$e.$_n]:-}" ] && echo "${e}_DEP_$(var_of "$_n")_URL=\"${DEP_URL[$e.$_n]}\""
+            [ -n "${DEP_COMPOSE[$e.$_n]:-}" ] && echo "${e}_DEP_$(var_of "$_n")_COMPOSE=\"${DEP_COMPOSE[$e.$_n]}\""
+        done
         echo
     done
-    echo "# Product identity, email settings and feature flags. A value starting"
-    echo "# with '@' is read from pass and mounted as a secret file; the rest are"
-    echo "# literals passed as environment variables."
+    echo "# The app's settings. A value starting with '@' is read from pass and"
+    echo "# mounted as a secret file; the rest are literals passed as environment"
+    echo "# variables."
     echo "_COMMON_ENV=("
-    for sect in product email_service; do
-        for k in ${PC_KEYS[$sect]:-}; do
-            is_server_key "$k" || continue
-            echo "    \"$(env_name "$k")=$(printf '%s' "${PC[$sect.$k]}")\""
-        done
-    done
-    # [server_env] is passthrough and nothing else, so every key in it goes to
-    # the server, even one named like a setting the installer reads elsewhere.
+    # [server_env], for every environment. An empty value is not passed.
     for k in ${PC_KEYS[server_env]:-}; do
-        case "${PC[server_env.$k]}" in *'<port.'*) continue ;; esac   # per environment, below
         echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$k]}")\""
     done
-    # Set from one value so nginx and the server cannot disagree about it.
-    [ -n "$MAX_UPLOAD_MB" ] && echo "    \"MAX_VIDEO_UPLOAD_SIZE_MB=$MAX_UPLOAD_MB\""
     echo ")"
     echo
     for e in "${CHOSEN[@]}"; do
         echo "${e}_EXTRA_ENV=(\"\${_COMMON_ENV[@]}\""
-        # Everything declared for this environment: its own URLs, its own
-        # encryption key, its own email delivery.
-        for sect in "env.$e" "email_service.$e"; do
-            for k in ${PC_KEYS[$sect]:-}; do
-                is_server_key "$k" || continue
-                echo "    \"$(env_name "$k")=${PC[$sect.$k]}\""
-            done
-        done
-        for k in ${PC_KEYS[server_env]:-}; do
-            case "${PC[server_env.$k]}" in *'<port.'*) ;; *) continue ;; esac
-            echo "    \"$(env_name "$k")=$(env_value "$e" "${PC[server_env.$k]}")\""
-        done
+        # This environment's own: a key here replaces [server_env]'s, and an
+        # empty value takes it away.
         for k in ${PC_KEYS[server_env.$e]:-}; do
-            echo "    \"$(env_name "$k")=$(env_value "$e" "${PC[server_env.$e.$k]}")\""
+            echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$e.$k]}")\""
         done
         echo ")"
+        # Each kind of worker's own settings, over the server's: [worker_env.<name>],
+        # then [worker_env.<name>.<env>]. KEY= (empty) takes the key away.
+        for _n in ${WORKER_KINDS[@]+"${WORKER_KINDS[@]}"}; do
+            _keys=" "
+            for sect in "worker_env.$_n" "worker_env.$_n.$e"; do
+                for k in ${PC_KEYS[$sect]:-}; do
+                    case "$_keys" in *" $k "*) ;; *) _keys="$_keys$k " ;; esac
+                done
+            done
+            [ "$_keys" = " " ] && continue
+            echo "${e}_WORKER_ENV_$(var_of "$_n")=("
+            for k in $_keys; do
+                if [ -n "${PC[worker_env.$_n.$e.$k]+x}" ]; then _wv="${PC[worker_env.$_n.$e.$k]}"; else _wv="${PC[worker_env.$_n.$k]}"; fi
+                echo "    \"$(env_name "$k")=$(container_value "$_wv")\""
+            done
+            echo ")"
+        done
     done
 } > "$1"
 }
@@ -918,15 +950,15 @@ echo "==> Reading the server's config-schema version"
 TARGET_VERSION=""
 for e in "${CHOSEN[@]}"; do
     _ref="$(env_ref "$e")"
-    _v="$(fetch_server_version "$PRODUCT_GIT_URL" "$_ref" "$(env_token "$e")")" || {
+    _v="$(fetch_server_version "$PRODUCT_GIT_URL" "$_ref" "$GIT_TOKEN")" || {
         echo "ERROR: could not read VERSION from $PRODUCT_GIT_URL at '$_ref' (${ENV_LABEL[$e]:-$e})" >&2
         echo "       The version decides whether this run must ask you about new" >&2
         echo "       settings, so a failed read is not something to guess past." >&2
-        if [ -n "$(env_token "$e")" ]; then
-            echo "       Check network access, and that $(pass_of "$(env_token "$e")")" >&2
+        if [ -n "$GIT_TOKEN" ]; then
+            echo "       Check network access, and that $(pass_of "$GIT_TOKEN")" >&2
             echo "       is present and still valid for this repository." >&2
         else
-            echo "       Check network access. No git_token is named for $e, so the" >&2
+            echo "       Check network access. No [product] git_token is named, so the" >&2
             echo "       repository is read anonymously; a private one needs one." >&2
         fi
         exit 1
@@ -994,12 +1026,6 @@ resolve_answers "$ASK_QUESTIONS"
 # keyboard does not know it either — asking only invites an invented value. It
 # belongs in the product defaults, filled when that installer is released.
 UNSET_VALUES=()
-for sect in product email_service; do
-    for name in ${PC_KEYS[$sect]:-}; do
-        is_server_key "$name" || continue
-        [ "${PC[$sect.$name]}" = "REPLACE_ME" ] && UNSET_VALUES+=("[$sect] $name")
-    done
-done
 for name in ${PC_KEYS[server_env]:-}; do
     [ "${PC[server_env.$name]}" = "REPLACE_ME" ] && UNSET_VALUES+=("[server_env] $name")
 done
@@ -1028,10 +1054,6 @@ for e in "${CHOSEN[@]}"; do
     pv="${e}_PORT"; _sites="$(pc "env.$e" websites '')"
     printf '      %-5s port=%s branch=%s%s\n' "$e" "${!pv}" "$(env_ref "$e")" \
         "$([ -n "$_sites" ] && printf ' sites=%s' "$_sites")"
-    for _n in "${PORTED_SERVICES[@]}"; do
-        _spv="$(svc_port_var "$e" "$_n")"
-        printf '            %s port=%s\n' "$_n" "${!_spv}"
-    done
 done
 echo
 if [ "$ASSUME_YES" != 1 ] && tty_ok; then
@@ -1047,13 +1069,12 @@ fi
 for e in "${CHOSEN[@]}"; do
     pv="${e}_PORT"; old="${OLD_PORT[$e]:-}"
     if [ -n "$old" ] && [ "$old" != "${!pv}" ]; then
-        _sites="$(pc "env.$e" websites '')"
-        if [ -n "$_sites" ] && [ "$_sites" != none ] && [ "$_sites" != '*' ]; then
-            domain="${_sites%%,*}"
+        domain="$(pc "env.$e" domain '')"
+        if [ -n "$domain" ]; then
             echo
             echo "!! ${e}_PORT changed $old -> ${!pv}. The nginx vhost for $domain"
-            echo "   still proxies to $old. Re-run the installer's --install-ngx step"
-            echo "   for $e, with --force."
+            echo "   still proxies to $old. Run setup-nginx-conf.sh for $e again with"
+            echo "   --force --port ${!pv}."
             echo
         fi
     fi

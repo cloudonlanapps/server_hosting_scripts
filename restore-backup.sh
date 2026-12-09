@@ -52,14 +52,6 @@ shift
 # shellcheck disable=SC1090
 source "$CONF_FILE"
 
-# Both work on the postgres container (a dump, a TRUNCATE). A sqlite
-# deployment keeps its database as a file in its data directory, which this
-# script does not yet handle: refuse rather than fail half-way.
-if [ "${DATABASE_KIND:-postgres}" != postgres ]; then
-    echo "ERROR: $PROJECT keeps its database in sqlite; restore handles postgres only." >&2
-    echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
-    exit 1
-fi
 : "${PROJECT:?PROJECT missing from $CONF_FILE}"
 
 CONF_DIR="$(cd "$(dirname "$CONF_FILE")" && pwd)"
@@ -140,24 +132,20 @@ esac
 
 # ── Derive container / data-dir names exactly like deploy-conf.sh ───────────
 BRANCH_VAR="${ENV_ARG}_GIT_BRANCH"; GIT_BRANCH="${!BRANCH_VAR:-}"
-if [ "$ENV_ARG" = "dev" ]; then
-    COMPOSE_PROJECT_NAME="${PROJECT}-dev"
-    DATA_NAME="server_dev_${PROJECT}${GIT_BRANCH:+_$GIT_BRANCH}"
-else
-    COMPOSE_PROJECT_NAME="${PROJECT}-${GIT_BRANCH}"
-    DATA_NAME="server_${PROJECT}_${GIT_BRANCH}"
+# Both work on the PostgreSQL container (a dump, a TRUNCATE). A sqlite or an
+# external database is not handled yet: refuse rather than fail half-way.
+_dbk="${ENV_ARG}_DATABASE_KIND"
+if [ "${!_dbk:-}" != postgres ]; then
+    echo "ERROR: $PROJECT $ENV_ARG has no PostgreSQL container (${!_dbk:-unknown}); restore handles that only." >&2
+    echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
+    exit 1
 fi
-# STACK_PREFIX (conf) names the stack after its environment rather than its
-# branch. Both schemes must resolve here, or restore would look for containers
-# that do not exist.
-if [ -n "${STACK_PREFIX:-}" ]; then
-    DATA_NAME="${STACK_PREFIX}_${PROJECT}_${ENV_ARG}"
-    PG="${STACK_PREFIX}_${PROJECT}_postgres_${ENV_ARG}"
-    SRV="${STACK_PREFIX}_${PROJECT}_server_${ENV_ARG}"
-else
-    PG="${COMPOSE_PROJECT_NAME}-postgres"
-    SRV="${COMPOSE_PROJECT_NAME}-server"
-fi
+# The names deploy-conf.sh gives: <company_id>_<project>_<env>.
+[ -n "${STACK_PREFIX:-}" ] || { echo "ERROR: $CONF_FILE has no STACK_PREFIX (company_id): it was written by an older setup. Re-run the setup." >&2; exit 1; }
+COMPOSE_PROJECT_NAME="${STACK_PREFIX}_${PROJECT}_${ENV_ARG}"
+DATA_NAME="$COMPOSE_PROJECT_NAME"
+PG="${STACK_PREFIX}_${PROJECT}_postgres_${ENV_ARG}"
+SRV="${STACK_PREFIX}_${PROJECT}_server_${ENV_ARG}"
 DATA_DIR="$HOME/.local/share/${DATA_NAME}"
 POSTGRES_DB="$PROJECT"
 POSTGRES_USER="$PROJECT"

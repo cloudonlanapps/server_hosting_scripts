@@ -104,6 +104,6 @@ backup-pass: _require-conf
 # Backups are taken outside this repo (udesktop's backup chain); restore-backup.sh
 # (`just restore-backup`) loads them.
 #
-# nginx is configured once, by the installer, via setup-nginx.sh. There is no
+# nginx is configured once per domain, by hand, with setup-nginx-conf.sh. There is no
 # recipe to re-install it: the vhost is generated and then rewritten in place by
 # certbot, so a second install would drop a live site back to plain HTTP.

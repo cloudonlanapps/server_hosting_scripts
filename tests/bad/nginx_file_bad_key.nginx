@@ -1,0 +1,2 @@
+[nginx]
+max_body = 20M

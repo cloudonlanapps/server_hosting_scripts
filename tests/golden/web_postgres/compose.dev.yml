@@ -47,6 +47,7 @@ services:
       API_DOCS_ENABLED: "true"
       CLUB_NAME: Example Club
       CORS_ALLOWED_ORIGINS: '*'
+      DATA_DIR: /data
       DEFAULT_COUNTRY_CODE: "91"
       EMAIL_FROM_BROADCAST: noreply@example.org
       EMAIL_FROM_TRANSACTIONAL: admin@example.org
@@ -54,8 +55,6 @@ services:
       ENVIRONMENT: development
       FEATURE_FLAG_ENABLED: "true"
       LOGIN_URL: http://192.0.2.10:8001
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
-      PACKAGE_NAME: ""
       POSTGRES_DB: webapp
       POSTGRES_USER: webapp
       PROJECT_NAME: webapp
@@ -83,23 +82,18 @@ services:
     secrets:
       - source: database_url
         target: /run/secrets/database_url
-      - source: secret_key
-        target: /run/secrets/secret_key
       - source: bootstrap_password
         target: /run/secrets/bootstrap_password
       - source: postgres_password
         target: /run/secrets/postgres_password
-      - source: encryption_key
-        target: /run/secrets/encryption_key
+      - source: shs_sec_1
+        target: encryption_key
+      - source: shs_sec_2
+        target: secret_key
     volumes:
       - type: bind
-        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_dev/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_dev/static
-        target: /data/static
+        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_dev
+        target: /data
         bind:
           create_host_path: true
 networks:
@@ -112,15 +106,15 @@ secrets:
   database_url:
     name: acme_product_webapp_dev_database_url
     environment: DATABASE_URL
-  encryption_key:
-    name: acme_product_webapp_dev_encryption_key
-    environment: ENCRYPTION_KEY
   gh_token:
     name: acme_product_webapp_dev_gh_token
     environment: GITHUB_TOKEN
   postgres_password:
     name: acme_product_webapp_dev_postgres_password
     environment: POSTGRES_PASSWORD
-  secret_key:
-    name: acme_product_webapp_dev_secret_key
-    environment: SECRET_KEY
+  shs_sec_1:
+    name: acme_product_webapp_dev_shs_sec_1
+    environment: SHS_SEC_1
+  shs_sec_2:
+    name: acme_product_webapp_dev_shs_sec_2
+    environment: SHS_SEC_2

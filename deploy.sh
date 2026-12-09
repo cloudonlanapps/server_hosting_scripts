@@ -35,23 +35,21 @@ source "./lib_host_venv.sh"
 #                       optional in dev mode; defaults to main)
 #   --port PORT         Host port (default: 8001)
 #   --reset             Drop all tables before starting (fresh database)
-#   --secret-key KEY    JWT signing key, REQUIRED (changing it invalidates existing user sessions)
 #   --github-token TOK  GitHub token for cloning private repo
 #
 # Secrets in the environment (#25): DEPLOY_BOOTSTRAP_PASSWORD,
-# DEPLOY_POSTGRES_PASSWORD, DEPLOY_SECRET_KEY and DEPLOY_GITHUB_TOKEN stand in
-# for the four flags above. A command line is readable by every local user
+# DEPLOY_POSTGRES_PASSWORD and DEPLOY_GITHUB_TOKEN stand in for the flags
+# above. A command line is readable by every local user
 # (ps, /proc/<pid>/cmdline); a process's environment only by its owner and
 # root, so deploy-conf.sh passes them this way. A flag, when given, wins.
 # DEPLOY_DATABASE_URL is the database a sqlite or external stack is given
-# (--database), as the server sees it; a postgres stack builds its own.
-#   --package-name NAME Python package installed in the server image, if it differs
-#                       from --project (default: same as --project)
-#   --stack-name NAME   Names the docker stack, its containers and its data dir.
-#                       Default: <project>-<branch> (dev: <project>-dev), which
-#                       leaks the branch name into paths. Set it to name a stack
-#                       after its environment instead, e.g. p52_product_ihm_beta.
-#   --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)
+# (--database), as the server sees it; a PostgreSQL container's is built here.
+#   --stack-name NAME   Required. Names the compose project, the containers
+#                       (<NAME>_<service> unless --container-names) and the
+#                       folders: <company_id>_<project>_<env>, from deploy-conf.sh.
+#   --data-dir DIR      Custom data directory (default: ~/.local/share/<stack name>)
+#   --state-dir DIR     The tooling's own files: .deploy.env and the compose
+#                       files (default: ~/.local/share/server_hosting/<stack name>_state)
 #   --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode);
 #                             "none" for no CORS, "*" for any origin (testing only)
 
@@ -75,34 +73,28 @@ show_usage() {
     echo "                      mode, optional in dev mode; defaults to main)"
     echo "  --port PORT         Host port (default: 8001)"
     echo "  --reset             Drop all tables before starting (fresh database)"
-    echo "  --secret-key KEY    JWT signing key, REQUIRED (changing it invalidates existing user sessions)"
     echo "  --github-token TOK  GitHub token for cloning private repo"
-    echo "  --package-name NAME Python package installed in the server image, if it"
-    echo "                      differs from --project (default: same as --project)"
-    echo "  --stack-name NAME   Names the stack, its containers and its data dir"
+    echo "  --stack-name NAME   Required: names the stack, its containers and its folders"
     echo "                      (default: <project>-<branch>)"
     echo "  --db-container-name NAME      Name the postgres container explicitly"
     echo "  --server-container-name NAME  Name the server container explicitly"
     echo "  --container-names PATTERN     Name the services' containers: %s is the service"
-    echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)"
+    echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/<stack name>)"
+    echo "  --state-dir DIR     The tooling's files (default: ~/.local/share/server_hosting/<stack name>_state)"
     echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode);"
     echo "                            \"none\" for no CORS, \"*\" for any origin (testing only)"
     echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
-    echo "  --database KIND     postgres (default: a database container beside the server),"
-    echo "                      sqlite (a file in a mounted directory) or external (a"
-    echo "                      database on the network). For the last two the URL is"
-    echo "                      DEPLOY_DATABASE_URL; no postgres password, and the signing"
-    echo "                      key and bootstrap password only if the server uses them"
+    echo "  --database KIND     postgres (default: a PostgreSQL container beside the"
+    echo "                      server), sqlite (a file under the data folder's db/) or"
+    echo "                      external (a database the deploy does not run). For the"
+    echo "                      last two the URL is DEPLOY_DATABASE_URL"
     echo "  --extras A,B        uv extras installed in the image"
     echo "  --host-venv DIR     keep the venv on the host, in DIR, instead of in the image"
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
-    echo "  Server entry point:  myproduct_server.main:app"
-    echo "  Bootstrap command:   myproduct_bootstrap"
     echo "  DB name & user:      myproduct"
-    echo "  Data dir (server):   ~/.local/share/server_myproduct_release"
-    echo "  Data dir (dev):      ~/.local/share/server_dev_myproduct"
-    echo "  Data dir (dev+branch): ~/.local/share/server_dev_myproduct_feature"
+    echo "  Data dir:   ~/.local/share/<stack name>"
+    echo "  State dir:  ~/.local/share/server_hosting/<stack name>_state"
     echo "  Containers:          myproduct-release-server, myproduct-release-postgres, etc."
     echo ""
     echo "Examples:"
@@ -131,11 +123,10 @@ show_usage() {
     echo "    Fix:   sudo usermod -aG docker \$USER && newgrp docker"
     echo ""
     echo "Data is stored in ~/.local/share/ — no sudo required."
-    echo "Back up ~/.local/share/server_<project>_*/ to preserve all deployment data."
+    echo "Back up ~/.local/share/<stack name>/ to preserve a deployment's data."
 }
 
 PROJECT_NAME=""
-PACKAGE_NAME=""
 STACK_NAME=""
 DB_CONTAINER_ARG=""
 SERVER_CONTAINER_ARG=""
@@ -143,7 +134,6 @@ CONTAINER_NAMES_ARG=""
 GIT_URL=""
 BOOTSTRAP_PASSWORD="${DEPLOY_BOOTSTRAP_PASSWORD:-}"
 POSTGRES_PASSWORD="${DEPLOY_POSTGRES_PASSWORD:-}"
-SECRET_KEY="${DEPLOY_SECRET_KEY:-}"
 GITHUB_TOKEN="${DEPLOY_GITHUB_TOKEN:-}"
 GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 RESET_DB=false
@@ -151,19 +141,15 @@ DEV_MODE=false
 SERVER_BIND=""
 GIT_BRANCH=""
 CUSTOM_DATA_DIR=""
+CUSTOM_STATE_DIR=""
 CUSTOM_PORT=""
 ALLOWED_WEBSITES=""
-EXTRA_ENV_NAMES=""
-SERVICE_PORTS=""
-EXTRA_SECRET_ENV_NAMES=""
 RENDER_ONLY=false
 DATABASE_KIND=postgres
 UV_EXTRAS=""
 HOST_VENV=""
 HOST_VENV_ROOT=""
 HOST_CONF=""
-SHARED_DIR=""
-SHARED_NETWORK=""
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -171,13 +157,6 @@ while [ $# -gt 0 ]; do
         --help|-h)
             show_usage
             exit 0
-            ;;
-        --package-name)
-            shift
-            PACKAGE_NAME="$1"
-            ;;
-        --package-name=*)
-            PACKAGE_NAME="${1#*=}"
             ;;
         --stack-name)
             shift
@@ -263,26 +242,14 @@ while [ $# -gt 0 ]; do
             ;;
         # The host conf setup-conf.sh wrote: what the server runs and the
         # services beside it are read from it (lib_compose.sh load_shape).
+        # The environment the host conf is read for (prod, beta or dev).
+        --env)
+            shift
+            HOST_ENV="$1"
+            ;;
         --host-conf)
             shift
             HOST_CONF="$1"
-            ;;
-        # This environment's shared directory on the host ([server] shared).
-        --shared-dir)
-            shift
-            SHARED_DIR="$1"
-            ;;
-        # This environment's shared network ([server] network = shared).
-        --shared-network)
-            shift
-            SHARED_NETWORK="$1"
-            ;;
-        --secret-key)
-            shift
-            SECRET_KEY="$1"
-            ;;
-        --secret-key=*)
-            SECRET_KEY="${1#*=}"
             ;;
         --github-token)
             shift
@@ -314,6 +281,13 @@ while [ $# -gt 0 ]; do
             shift
             CUSTOM_DATA_DIR="$1"
             ;;
+        --state-dir)
+            shift
+            CUSTOM_STATE_DIR="$1"
+            ;;
+        --state-dir=*)
+            CUSTOM_STATE_DIR="${1#*=}"
+            ;;
         --data-dir=*)
             CUSTOM_DATA_DIR="${1#*=}"
             ;;
@@ -331,27 +305,6 @@ while [ $# -gt 0 ]; do
         --allowed-websites=*)
             ALLOWED_WEBSITES="${1#*=}"
             ;;
-        # name=port ...: the host port of each service that publishes one.
-        --service-ports)
-            shift
-            SERVICE_PORTS="$1"
-            ;;
-        --extra-env-names)
-            shift
-            EXTRA_ENV_NAMES="$1"
-            ;;
-        --extra-env-names=*)
-            EXTRA_ENV_NAMES="${1#*=}"
-            ;;
-        # Names whose values came from `pass`. These are mounted as secret
-        # files rather than passed as environment entries.
-        --extra-secret-env-names)
-            shift
-            EXTRA_SECRET_ENV_NAMES="$1"
-            ;;
-        --extra-secret-env-names=*)
-            EXTRA_SECRET_ENV_NAMES="${1#*=}"
-            ;;
         *)
             echo "ERROR: Unknown option: $1"
             show_usage
@@ -361,21 +314,20 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-# What the server runs and the services beside it: from the host conf.
-SERVICES=()
+# The workers, dependencies and mounts: from the host conf.
+WORKERS=(); WORKER_IDS=(); DEPS=()
 if [ -n "$HOST_CONF" ]; then
-    load_shape "$HOST_CONF" || exit 1
+    [ -n "${HOST_ENV:-}" ] || { echo "ERROR: --host-conf needs --env"; exit 1; }
+    load_shape "$HOST_CONF" "$HOST_ENV" || exit 1
 fi
-# The services on a published image, pulled before the stack is stopped, and
-# the ones on the server's image, which get the server's settings.
-PULLED=(); OWN_IMAGE_SERVICES=()
-for _s in "${SERVICES[@]}"; do
-    _i="SERVICE_${_s//-/_}_IMAGE"
-    if [ -n "${!_i:-}" ]; then PULLED+=("$_s"); else OWN_IMAGE_SERVICES+=("$_s"); fi
+# The dependencies the deploy runs, from their compose files.
+COMPOSE_DEPS=()
+for _d in ${DEPS[@]+"${DEPS[@]}"}; do
+    _c="DEP_${_d//-/_}_COMPOSE"; [ -n "${!_c:-}" ] && COMPOSE_DEPS+=("$_d")
 done
 
 # The values are read; nothing this script starts needs a second copy.
-unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_GITHUB_TOKEN DEPLOY_DATABASE_URL
+unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_GITHUB_TOKEN DEPLOY_DATABASE_URL
 
 # Check prerequisites. A render needs only the compose CLI, not the daemon.
 if ! command -v docker &> /dev/null; then
@@ -400,18 +352,16 @@ case "$DATABASE_KIND" in
     *) echo "ERROR: --database must be postgres, sqlite or external, not '$DATABASE_KIND'"; exit 1 ;;
 esac
 
-# Validate required arguments. A postgres stack has always needed all four
-# secrets; a sqlite one has no database password, and the signing key and the
-# bootstrap password belong to servers that sign tokens or seed an admin.
-if [ "$DATABASE_KIND" != postgres ]; then
-    if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ]; then
-        echo "ERROR: --project and --git-url are required"
-        show_usage
-        exit 1
-    fi
-elif [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ] || [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ]; then
-    echo "ERROR: --project, --git-url, --bootstrap-password (or DEPLOY_BOOTSTRAP_PASSWORD), and --postgres-password (or DEPLOY_POSTGRES_PASSWORD) are required"
+# Validate required arguments. A PostgreSQL container needs its password; the
+# bootstrap password is the server's own business, given when the config names
+# one.
+if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ]; then
+    echo "ERROR: --project and --git-url are required"
     show_usage
+    exit 1
+fi
+if [ "$DATABASE_KIND" = postgres ] && [ -z "$POSTGRES_PASSWORD" ]; then
+    echo "ERROR: a PostgreSQL container needs its password (--postgres-password or DEPLOY_POSTGRES_PASSWORD)"
     exit 1
 fi
 
@@ -435,75 +385,38 @@ if [ "$DEV_MODE" = false ]; then
 fi
 
 
-# Validate password lengths. A sqlite stack checks only the ones it was given.
-if [ -n "$BOOTSTRAP_PASSWORD" ] || [ "$DATABASE_KIND" = postgres ]; then
-    if [ ${#BOOTSTRAP_PASSWORD} -lt 6 ]; then
-        echo "ERROR: Bootstrap password must be at least 6 characters"
-        exit 1
-    fi
+# Validate password lengths, of the ones given.
+if [ -n "$BOOTSTRAP_PASSWORD" ] && [ ${#BOOTSTRAP_PASSWORD} -lt 6 ]; then
+    echo "ERROR: Bootstrap password must be at least 6 characters"
+    exit 1
 fi
-
 if [ "$DATABASE_KIND" = postgres ] && [ ${#POSTGRES_PASSWORD} -lt 6 ]; then
     echo "ERROR: Postgres password must be at least 6 characters"
     exit 1
 fi
 
-# SECRET_KEY must be supplied, never minted here. This used to auto-generate one
-# and print it, which put a live signing key into terminal scrollback, tmux
-# buffers and any log the deploy was piped into. Generating it silently is no
-# better: the value would exist nowhere else, so the next deploy would mint a
-# different one and invalidate every session without saying why.
-#
-# restart.sh has always required it. deploy-conf.sh reads it from `pass`, so the
-# conf-driven path is unaffected. A sqlite stack gets one only when its conf
-# names one: such a server may sign nothing at all (it checks another
-# service's tokens, or none).
-if [ -z "$SECRET_KEY" ] && [ "$DATABASE_KIND" = postgres ]; then
-    echo "ERROR: --secret-key (or DEPLOY_SECRET_KEY) is required." >&2
-    echo "       It signs JWTs, so it must persist across deploys — a fresh key" >&2
-    echo "       invalidates every existing session." >&2
-    echo "       Generate once and store it, then pass it on every deploy:" >&2
-    echo "         openssl rand -hex 32 | pass insert -m <prefix>/<env>/secret-key" >&2
+# The stack's name: <company_id>_<project>_<env>, from deploy-conf.sh. It
+# names the compose project, the containers and the folders. The names made
+# from the git branch are gone (#82).
+if [ -z "$STACK_NAME" ]; then
+    echo "ERROR: --stack-name is required (deploy-conf.sh gives <company_id>_<project>_<env>)"
     exit 1
 fi
-
-# Data directory base
 DATA_BASE="${HOME}/.local/share"
-
-# Set environment-specific defaults
+DEFAULT_PORT=8001
+DEFAULT_DATA_DIR="${DATA_BASE}/${STACK_NAME}"
+DEFAULT_STATE_DIR="${DATA_BASE}/server_hosting/${STACK_NAME}_state"
+COMPOSE_PROJECT_NAME="$STACK_NAME"
+REPO_BRANCH="$GIT_BRANCH"
 if [ "$DEV_MODE" = true ]; then
-    DEFAULT_PORT=8001
-    if [ -n "$GIT_BRANCH" ]; then
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}_${GIT_BRANCH}"
-    else
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}"
-    fi
-    COMPOSE_PROJECT_NAME="${PROJECT_NAME}-dev"
     ENVIRONMENT="development"
-    REPO_BRANCH="$GIT_BRANCH"
     echo "==> Deploying to DEVELOPMENT mode (branch: ${GIT_BRANCH:-repo default})"
 else
-    DEFAULT_PORT=8001
-    DEFAULT_DATA_DIR="${DATA_BASE}/server_${PROJECT_NAME}_${GIT_BRANCH}"
-    COMPOSE_PROJECT_NAME="${PROJECT_NAME}-${GIT_BRANCH}"
     ENVIRONMENT="production"
-    REPO_BRANCH="$GIT_BRANCH"
     echo "==> Deploying branch: $GIT_BRANCH"
 fi
-
-# --stack-name overrides both the data directory and the compose project name.
-# The default derives them from the git branch, which is why deployments end up
-# at paths like server_myproduct_beta_release: the branch leaks into the name.
-# Naming the stack after its environment keeps the two independent.
-if [ -n "$STACK_NAME" ]; then
-    DEFAULT_DATA_DIR="${DATA_BASE}/${STACK_NAME}"
-    COMPOSE_PROJECT_NAME="$STACK_NAME"
-    DB_CONTAINER_NAME="${STACK_NAME}_postgres"
-    SERVER_CONTAINER_NAME="${STACK_NAME}_server"
-else
-    DB_CONTAINER_NAME="${COMPOSE_PROJECT_NAME}-postgres"
-    SERVER_CONTAINER_NAME="${COMPOSE_PROJECT_NAME}-server"
-fi
+DB_CONTAINER_NAME="${STACK_NAME}_postgres"
+SERVER_CONTAINER_NAME="${STACK_NAME}_server"
 # Explicit names win: the stack name cannot express where the component sits
 # relative to the environment, and the established convention puts it in the
 # middle — <prefix>_<project>_postgres_<env>, not <prefix>_<project>_<env>_postgres.
@@ -511,13 +424,7 @@ fi
 [ -n "$SERVER_CONTAINER_ARG" ] && SERVER_CONTAINER_NAME="$SERVER_CONTAINER_ARG"
 # The services' containers, named like the server's: %s is the service. A
 # container's name is how other deployments on the shared network reach it.
-if [ -n "$CONTAINER_NAMES_ARG" ]; then
-    CONTAINER_NAME_PATTERN="$CONTAINER_NAMES_ARG"
-elif [ -n "$STACK_NAME" ]; then
-    CONTAINER_NAME_PATTERN="${STACK_NAME}_%s"
-else
-    CONTAINER_NAME_PATTERN="${COMPOSE_PROJECT_NAME}-%s"
-fi
+CONTAINER_NAME_PATTERN="${CONTAINER_NAMES_ARG:-${STACK_NAME}_%s}"
 case "$CONTAINER_NAME_PATTERN" in
     *%s*%s*|*%[!s]*) echo "ERROR: --container-names takes one %s and no other %: $CONTAINER_NAME_PATTERN"; exit 1 ;;
     *%s*) ;;
@@ -544,27 +451,18 @@ fi
 # Apply custom overrides
 PORT="${CUSTOM_PORT:-$DEFAULT_PORT}"
 DATA_DIR="${CUSTOM_DATA_DIR:-$DEFAULT_DATA_DIR}"
+STATE_DIR="${CUSTOM_STATE_DIR:-$DEFAULT_STATE_DIR}"
 
 # Configuration derived from project name
 POSTGRES_DB="$PROJECT_NAME"
 POSTGRES_USER="$PROJECT_NAME"
 
-# PROJECT_NAME names the stack and its database. The Python package installed
-# in the server image is a separate thing — entrypoint.sh runs
-# ${PACKAGE_NAME}_bootstrap and ${PACKAGE_NAME}_server.main:app — and the two
-# only coincide when the deployment happens to be named after the package.
-#
-# Deliberately NOT defaulted to PROJECT_NAME here. Doing so used to guarantee a
-# value, but it also meant the container never saw an empty PACKAGE_NAME and so
-# never reached the derivation in entrypoint.sh, which reads the name from the
-# application's own pyproject.toml. An empty value is passed through on purpose;
-# the container derives it, and fails loudly if it cannot.
 echo "==> Project: $PROJECT_NAME"
-if [ -n "$PACKAGE_NAME" ]; then echo "    Python package: $PACKAGE_NAME (from the conf)"; fi
 echo "    Git URL: $GIT_URL"
 echo "    Branch: ${REPO_BRANCH:-repo default}"
 echo "    Port: $PORT"
 echo "    Data directory: $DATA_DIR"
+echo "    State directory: $STATE_DIR"
 echo "    CORS origins: $CORS_ALLOWED_ORIGINS"
 echo "    Compose project: $COMPOSE_PROJECT_NAME"
 
@@ -572,19 +470,20 @@ echo "==> Creating data directories..."
 mkdir -p "$DATA_DIR/db"
 mkdir -p "$DATA_DIR/uploads"
 mkdir -p "$DATA_DIR/static"
+mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
 
 # Save deployment config (non-secret settings only)
-DEPLOY_CONFIG="$DATA_DIR/.deploy.env"
+DEPLOY_CONFIG="$STATE_DIR/.deploy.env"
 echo "==> Saving deployment config to $DEPLOY_CONFIG..."
 cat > "$DEPLOY_CONFIG" << EOF
 PROJECT_NAME=$PROJECT_NAME
-PACKAGE_NAME=$PACKAGE_NAME
 GIT_URL=$GIT_URL
 DEV_MODE=$DEV_MODE
 SERVER_BIND=$SERVER_BIND
 GIT_BRANCH=$GIT_BRANCH
 PORT=$PORT
 DATA_DIR=$DATA_DIR
+STATE_DIR=$STATE_DIR
 COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME
 STACK_NAME=$STACK_NAME
 DB_CONTAINER_NAME=$DB_CONTAINER_NAME
@@ -594,9 +493,16 @@ ENVIRONMENT=$ENVIRONMENT
 REPO_BRANCH=$REPO_BRANCH
 ALLOWED_WEBSITES=$ALLOWED_WEBSITES
 DATABASE_KIND=$DATABASE_KIND
-SERVICE_PORTS="$SERVICE_PORTS"
 EOF
 chmod 600 "$DEPLOY_CONFIG"
+# A deploy from before the state folder kept these in the data folder. They
+# are rewritten in the state folder now, so the old copies go.
+if [ "$RENDER_ONLY" != true ] && [ "$STATE_DIR" != "$DATA_DIR" ]; then
+    for _f in .deploy.env docker-compose.core.yml docker-compose.core.deps.yml \
+              docker-compose.override.yml docker-compose.packs.yml docker-compose.host_venv.yml; do
+        [ -e "$DATA_DIR/$_f" ] && rm -f "$DATA_DIR/$_f" && echo "    removed the old $DATA_DIR/$_f"
+    done
+fi
 
 echo "==> Setting up environment..."
 
@@ -611,12 +517,10 @@ fi
 
 # Export environment variables for docker-compose
 export PROJECT_NAME
-export PACKAGE_NAME
 export GIT_URL
 export POSTGRES_DB
 export POSTGRES_USER
 export POSTGRES_PASSWORD
-export SECRET_KEY
 export BOOTSTRAP_PASSWORD
 # Assembled here rather than interpolated in the compose file: the password is
 # a mounted secret now, so it is no longer available to compose as a variable.
@@ -633,52 +537,37 @@ export CORS_ALLOWED_ORIGINS
 export ENVIRONMENT
 export REPO_BRANCH
 
-# Generic extra-env passthrough. The values are already in this process env
-# (exported by deploy-conf.sh and inherited here); we only emit a names-only
-# compose override so compose forwards them into the container. No secret
-# value is written to disk.
-# The database, the secrets this deployment has, what the server runs and the
-# services beside it come from the generated core file (lib_compose.sh).
+# The database, the secrets, the workers and the dependencies come from the
+# generated core file (lib_compose.sh); the app's settings from the env
+# override (lib_extra_env.sh).
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK PROJECT_NAME
-if [ -n "${SERVER_NETWORK:-}" ] && [ -z "$SHARED_NETWORK" ]; then
-    echo "ERROR: [server] network = shared, but no --shared-network was given"; exit 1
-fi
+export SCRIPTS_DIR PROJECT_NAME
 HAS_GPU=false
-for _p in "${SERVICES[@]}"; do
-    _g="SERVICE_${_p//-/_}_GPU"; [ "${!_g:-}" = true ] && HAS_GPU=true
+for _w in ${WORKERS[@]+"${WORKERS[@]}"}; do
+    _g="WORKER_${_w//-/_}_GPU"; [ "${!_g:-}" = true ] && HAS_GPU=true
 done
-if [ -n "${SHARED_MODE:-}" ]; then
-    [ -n "$SHARED_DIR" ] || { echo "ERROR: [server] shared is set, but no --shared-dir was given"; exit 1; }
-    mkdir -p "$SHARED_DIR"
-fi
 # A mount whose host directory is missing would be created empty by docker,
 # and the server would start on nothing. Say so instead. (Not for a render,
 # which may run anywhere.)
 if [ "$RENDER_ONLY" = false ]; then
     _all_mounts=()
     [ -n "${MOUNTS+x}" ] && _all_mounts+=("${MOUNTS[@]}")
-    for _s in "${SERVICES[@]}"; do
-        _mv="SERVICE_${_s//-/_}_MOUNTS"
-        if [ -n "$(eval "echo \${${_mv}+x}")" ]; then _mv="${_mv}[@]"; _all_mounts+=("${!_mv}"); fi
+    for _m in "${MOUNT_UPLOADS:-}" "${MOUNT_STATIC:-}" "${MOUNT_DB:-}"; do
+        [ -n "$_m" ] && _all_mounts+=("$_m:reserved")
     done
     for _m in "${_all_mounts[@]}"; do
         [ -e "${_m%%:*}" ] || { echo "ERROR: mount ${_m}: no ${_m%%:*} on this host"; exit 1; }
     done
 fi
-HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
-export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS HOST_VENV
-CORE_FILE="$DATA_DIR/docker-compose.core.yml"
+export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS HOST_VENV
+CORE_FILE="$STATE_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
-OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
-write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${OWN_IMAGE_SERVICES[*]}"
-if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
-    [ -n "$EXTRA_ENV_NAMES" ] && echo "==> Extra env passed to container: $EXTRA_ENV_NAMES"
-    [ -n "$EXTRA_SECRET_ENV_NAMES" ] && echo "==> Extra secrets mounted in container: $EXTRA_SECRET_ENV_NAMES"
-    COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
-fi
+[ -n "$DEPS_FILE" ] && COMPOSE_FILES+=(-f "$DEPS_FILE")
+OVERRIDE_FILE="$STATE_DIR/docker-compose.override.yml"
+write_env_override "$OVERRIDE_FILE"
+[ -f "$OVERRIDE_FILE" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 
 if [ "$RENDER_ONLY" = true ]; then
     BASE_IMAGE="$(./refresh-base.sh --print-tag)"
@@ -717,9 +606,8 @@ case "$BASE_STATUS" in
 esac
 export BASE_IMAGE
 
-# Before anything is built or stopped: the shared network exists, and no other
-# deployment holds this host's GPU.
-if [ -n "$SHARED_NETWORK" ]; then ensure_network "$SHARED_NETWORK" || exit 1; fi
+# Before anything is built or stopped: no other deployment holds this host's
+# GPU.
 if [ "$HAS_GPU" = true ]; then check_gpu_free "$COMPOSE_PROJECT_NAME" || exit 1; fi
 
 # A deploy takes the stack down, rebuilds the image and brings it back, so on a
@@ -756,20 +644,21 @@ echo "==> Building the image on $BASE_IMAGE, at ${DEPLOY_ID}..."
 docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" build
 # The services on a published image, pulled while the old stack still runs,
 # for the same reason.
-if [ ${#PULLED[@]} -gt 0 ]; then
-    echo "==> Pulling ${PULLED[*]}..."
-    docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" pull "${PULLED[@]}"
+if [ ${#COMPOSE_DEPS[@]} -gt 0 ]; then
+    echo "==> Pulling ${COMPOSE_DEPS[*]}..."
+    docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" pull --ignore-buildable "${COMPOSE_DEPS[@]}"
 fi
 
 # The shared packs the new image lists (/app/.packs), made now if this host
 # has not got them, while the old stack still runs: a pack that fails leaves it
 # up. Then the server and the services on its image mount them read-only.
 read_packs "${COMPOSE_PROJECT_NAME}-server" || exit 1
-PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"
+PACKS_FILE="$STATE_DIR/docker-compose.packs.yml"
 if [ -n "$PACK_LINES" ]; then
+    move_with_link "$OLD_PACKS_DIR" "$PACKS_DIR" || exit 1
     echo "==> Shared packs: $(grep -c . <<< "$PACK_LINES") in $PACKS_DIR"
     ensure_packs "$BASE_IMAGE" || { echo "ERROR: a pack failed; the running stack is left as it is." >&2; exit 1; }
-    write_packs_override "$PACKS_FILE" server ${OWN_IMAGE_SERVICES[@]+"${OWN_IMAGE_SERVICES[@]}"}
+    write_packs_override "$PACKS_FILE" server ${WORKER_IDS[@]+"${WORKER_IDS[@]}"}
     COMPOSE_FILES+=(-f "$PACKS_FILE")
 else
     rm -f "$PACKS_FILE"
@@ -778,12 +667,12 @@ fi
 # use_host_venv: the venv this image needs, on the host, built now if it is not
 # there yet, still while the old stack runs. Then the server and the services
 # on its image mount it read-only.
-HOST_VENV_FILE="$DATA_DIR/docker-compose.host_venv.yml"
+HOST_VENV_FILE="$STATE_DIR/docker-compose.host_venv.yml"
 if [ -n "$HOST_VENV" ]; then
     host_venv_key "${COMPOSE_PROJECT_NAME}-server" "$BASE_IMAGE" "$UV_EXTRAS" || exit 1
     ensure_host_venv "$HOST_VENV_ROOT" "${COMPOSE_PROJECT_NAME}-server" \
         || { echo "ERROR: the host venv failed; the running stack is left as it is." >&2; exit 1; }
-    write_host_venv_override "$HOST_VENV_FILE" "$HOST_VENV_ROOT" server ${OWN_IMAGE_SERVICES[@]+"${OWN_IMAGE_SERVICES[@]}"}
+    write_host_venv_override "$HOST_VENV_FILE" "$HOST_VENV_ROOT" server ${WORKER_IDS[@]+"${WORKER_IDS[@]}"}
     COMPOSE_FILES+=(-f "$HOST_VENV_FILE")
 else
     rm -f "$HOST_VENV_FILE"
@@ -868,20 +757,18 @@ if ! wait_for_healthy 120 3; then
     exit 1
 fi
 
-# The services: the ones started before the server are up already (it waited
-# for them); the ones after start once it is healthy. Give them a moment, then
-# say whether each is running as many times as it should, and show the log of
-# any that is not.
-if [ ${#SERVICES[@]} -gt 0 ]; then
+# The workers start once the server is healthy. Give them a moment, then say
+# whether each is running, and show the log of any that is not. A dependency
+# the deploy runs is checked the same way.
+if [ $(( ${#WORKER_IDS[@]} + ${#COMPOSE_DEPS[@]} )) -gt 0 ]; then
     sleep 5
     PROC_FAILED=0
-    for _p in "${SERVICES[@]}"; do
-        _want_var="SERVICE_${_p//-/_}_REPLICAS"
+    for _p in ${WORKER_IDS[@]+"${WORKER_IDS[@]}"} ${COMPOSE_DEPS[@]+"${COMPOSE_DEPS[@]}"}; do
         _up="$(docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" ps --status running -q "$_p" | wc -l)"
-        if [ "$_up" -eq "${!_want_var}" ]; then
-            echo "==> Service $_p: $_up of ${!_want_var} running"
+        if [ "$_up" -eq 1 ]; then
+            echo "==> $_p: running"
         else
-            echo "ERROR: service $_p: $_up of ${!_want_var} running"
+            echo "ERROR: $_p is not running"
             docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" logs --tail=20 "$_p"
             PROC_FAILED=1
         fi

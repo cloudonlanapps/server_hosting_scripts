@@ -52,18 +52,15 @@ if [ "$ENV" != "dev" ] && [ -z "$GIT_BRANCH" ]; then
 fi
 
 
-# STACK_PREFIX (conf) names the stack after its environment instead of its git
-# branch: <prefix>_<project>_<env>, e.g. p52_product_ihm_beta. Without it the
-# scripts keep their historical <project>-<branch> naming, so an existing
-# deployment is never renamed out from under itself.
-STACK_NAME=""
-[ -n "${STACK_PREFIX:-}" ] && STACK_NAME="${STACK_PREFIX}_${PROJECT}_${ENV}"
+# <company_id>_<project>_<env>, e.g. p52_product_ihm_beta.
+[ -n "${STACK_PREFIX:-}" ] || { echo "ERROR: $CONF_FILE has no STACK_PREFIX (company_id): it was written by an older setup. Re-run the setup."; exit 1; }
+STACK_NAME="${STACK_PREFIX}_${PROJECT}_${ENV}"
 
 ARGS=(--project "$PROJECT")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
-[ -n "$STACK_NAME" ] && ARGS+=(--stack-name "$STACK_NAME")
-[ -n "${STACK_PREFIX:-}" ] && ARGS+=(--db-container-name "${STACK_PREFIX}_${PROJECT}_postgres_${ENV}")
-[ -n "${STACK_PREFIX:-}" ] && ARGS+=(--server-container-name "${STACK_PREFIX}_${PROJECT}_server_${ENV}")
+ARGS+=(--stack-name "$STACK_NAME")
+ARGS+=(--db-container-name "${STACK_PREFIX}_${PROJECT}_postgres_${ENV}")
+ARGS+=(--server-container-name "${STACK_PREFIX}_${PROJECT}_server_${ENV}")
 
 exec "$SCRIPT_DIR/stop.sh" "${ARGS[@]}"

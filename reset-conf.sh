@@ -30,18 +30,19 @@ CONF_FILE="$1"; ENV="$2"
 # shellcheck disable=SC1090
 source "$CONF_FILE"
 
-# Both work on the postgres container (a dump, a TRUNCATE). A sqlite
-# deployment keeps its database as a file in its data directory, which this
-# script does not yet handle: refuse rather than fail half-way.
-if [ "${DATABASE_KIND:-postgres}" != postgres ]; then
-    echo "ERROR: $PROJECT keeps its database in sqlite; reset handles postgres only." >&2
-    echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
-    exit 1
-fi
 [ -n "${PROJECT:-}" ] || { echo "ERROR: $CONF_FILE must define PROJECT"; exit 1; }
 if [ -z "${ENVS+x}" ] || [ ${#ENVS[@]} -eq 0 ]; then echo "ERROR: $CONF_FILE must define ENVS=(...)"; exit 1; fi
 ENV_OK=false; for e in "${ENVS[@]}"; do [ "$e" = "$ENV" ] && ENV_OK=true && break; done
 [ "$ENV_OK" = true ] || { echo "ERROR: Unknown env '$ENV'. Allowed: ${ENVS[*]}"; exit 1; }
+
+# Both work on the PostgreSQL container (a dump, a TRUNCATE). A sqlite or an
+# external database is not handled yet: refuse rather than fail half-way.
+_dbk="${ENV}_DATABASE_KIND"
+if [ "${!_dbk:-}" != postgres ]; then
+    echo "ERROR: $PROJECT $ENV has no PostgreSQL container (${!_dbk:-unknown}); reset handles that only." >&2
+    echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
+    exit 1
+fi
 
 GIT_BRANCH_VAR="${ENV}_GIT_BRANCH"; GIT_BRANCH="${!GIT_BRANCH_VAR:-}"
 if [ "$ENV" != "dev" ] && [ -z "$GIT_BRANCH" ]; then echo "ERROR: $CONF_FILE must define $GIT_BRANCH_VAR"; exit 1; fi
@@ -58,24 +59,13 @@ if [ -n "${REMOTE:-}" ]; then
 fi
 runc() { if [ "$REMOTE_MODE" = 1 ]; then ssh -p "$R_PORT" -o BatchMode=yes "$SSH_TGT" "$1"; else bash -c "$1"; fi; }
 
-if [ "$ENV" = "dev" ]; then
-    COMPOSE_PROJECT_NAME="${PROJECT}-dev"; DATA_NAME="server_dev_${PROJECT}${GIT_BRANCH:+_$GIT_BRANCH}"
-else
-    COMPOSE_PROJECT_NAME="${PROJECT}-${GIT_BRANCH}"; DATA_NAME="server_${PROJECT}_${GIT_BRANCH}"
-fi
-# STACK_PREFIX (conf) names the stack after its environment rather than its
-# branch — see deploy-conf.sh. Both naming schemes must resolve here, or reset
-# would look for containers that do not exist.
-if [ -n "${STACK_PREFIX:-}" ]; then
-    STACK_NAME="${STACK_PREFIX}_${PROJECT}_${ENV}"
-    COMPOSE_PROJECT_NAME="$STACK_NAME"
-    DATA_NAME="$STACK_NAME"
-    DB_CONTAINER="${STACK_PREFIX}_${PROJECT}_postgres_${ENV}"
-    SERVER_CONTAINER="${STACK_PREFIX}_${PROJECT}_server_${ENV}"
-else
-    DB_CONTAINER="${COMPOSE_PROJECT_NAME}-postgres"
-    SERVER_CONTAINER="${COMPOSE_PROJECT_NAME}-server"
-fi
+# The names deploy-conf.sh gives: <company_id>_<project>_<env>.
+[ -n "${STACK_PREFIX:-}" ] || { echo "ERROR: $CONF_FILE has no STACK_PREFIX (company_id): it was written by an older setup. Re-run the setup."; exit 1; }
+STACK_NAME="${STACK_PREFIX}_${PROJECT}_${ENV}"
+COMPOSE_PROJECT_NAME="$STACK_NAME"
+DATA_NAME="$STACK_NAME"
+DB_CONTAINER="${STACK_PREFIX}_${PROJECT}_postgres_${ENV}"
+SERVER_CONTAINER="${STACK_PREFIX}_${PROJECT}_server_${ENV}"
 DATA_DIR="\$HOME/.local/share/${DATA_NAME}"   # literal $HOME — expands on target
 UPLOAD_DIR="${DATA_DIR}/uploads"
 STATIC_DIR="${DATA_DIR}/static"

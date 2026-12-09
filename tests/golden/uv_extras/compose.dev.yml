@@ -1,4 +1,4 @@
-name: recipe-dev
+name: cloudonlanapps_recipe_dev
 services:
   server:
     build:
@@ -13,13 +13,11 @@ services:
         UV_OFFLINE: ""
       secrets:
         - source: gh_token
-    container_name: recipe-dev-server
+    container_name: cloudonlanapps_recipe_server_dev
     environment:
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: development
-      PACKAGE_NAME: ""
       PROJECT_NAME: recipe
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -46,27 +44,17 @@ services:
         target: /run/secrets/database_url
     volumes:
       - type: bind
-        source: @WORK@/uv_extras/home/.local/share/server_dev_recipe_main/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/uv_extras/home/.local/share/server_dev_recipe_main/static
-        target: /data/static
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/uv_extras/home/.local/share/server_dev_recipe_main
+        source: @WORK@/uv_extras/home/.local/share/cloudonlanapps_recipe_dev
         target: /data
         bind:
           create_host_path: true
 networks:
   default:
-    name: recipe-dev_default
+    name: cloudonlanapps_recipe_dev_default
 secrets:
   database_url:
-    name: recipe-dev_database_url
+    name: cloudonlanapps_recipe_dev_database_url
     environment: DATABASE_URL
   gh_token:
-    name: recipe-dev_gh_token
+    name: cloudonlanapps_recipe_dev_gh_token
     environment: GITHUB_TOKEN
