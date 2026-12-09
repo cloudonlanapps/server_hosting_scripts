@@ -35,16 +35,15 @@ source "./lib_host_venv.sh"
 #                       optional in dev mode; defaults to main)
 #   --port PORT         Host port (default: 8001)
 #   --reset             Drop all tables before starting (fresh database)
-#   --secret-key KEY    JWT signing key, REQUIRED (changing it invalidates existing user sessions)
 #   --github-token TOK  GitHub token for cloning private repo
 #
 # Secrets in the environment (#25): DEPLOY_BOOTSTRAP_PASSWORD,
-# DEPLOY_POSTGRES_PASSWORD, DEPLOY_SECRET_KEY and DEPLOY_GITHUB_TOKEN stand in
-# for the four flags above. A command line is readable by every local user
+# DEPLOY_POSTGRES_PASSWORD and DEPLOY_GITHUB_TOKEN stand in for the flags
+# above. A command line is readable by every local user
 # (ps, /proc/<pid>/cmdline); a process's environment only by its owner and
 # root, so deploy-conf.sh passes them this way. A flag, when given, wins.
 # DEPLOY_DATABASE_URL is the database a sqlite or external stack is given
-# (--database), as the server sees it; a postgres stack builds its own.
+# (--database), as the server sees it; a PostgreSQL container's is built here.
 #   --stack-name NAME   Names the docker stack, its containers and its data dir.
 #                       Default: <project>-<branch> (dev: <project>-dev), which
 #                       leaks the branch name into paths. Set it to name a stack
@@ -73,7 +72,6 @@ show_usage() {
     echo "                      mode, optional in dev mode; defaults to main)"
     echo "  --port PORT         Host port (default: 8001)"
     echo "  --reset             Drop all tables before starting (fresh database)"
-    echo "  --secret-key KEY    JWT signing key, REQUIRED (changing it invalidates existing user sessions)"
     echo "  --github-token TOK  GitHub token for cloning private repo"
     echo "  --stack-name NAME   Names the stack, its containers and its data dir"
     echo "                      (default: <project>-<branch>)"
@@ -84,11 +82,10 @@ show_usage() {
     echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode);"
     echo "                            \"none\" for no CORS, \"*\" for any origin (testing only)"
     echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
-    echo "  --database KIND     postgres (default: a database container beside the server),"
-    echo "                      sqlite (a file in a mounted directory) or external (a"
-    echo "                      database on the network). For the last two the URL is"
-    echo "                      DEPLOY_DATABASE_URL; no postgres password, and the signing"
-    echo "                      key and bootstrap password only if the server uses them"
+    echo "  --database KIND     postgres (default: a PostgreSQL container beside the"
+    echo "                      server), sqlite (a file under the data folder's db/) or"
+    echo "                      external (a database the deploy does not run). For the"
+    echo "                      last two the URL is DEPLOY_DATABASE_URL"
     echo "  --extras A,B        uv extras installed in the image"
     echo "  --host-venv DIR     keep the venv on the host, in DIR, instead of in the image"
     echo ""
@@ -136,7 +133,6 @@ CONTAINER_NAMES_ARG=""
 GIT_URL=""
 BOOTSTRAP_PASSWORD="${DEPLOY_BOOTSTRAP_PASSWORD:-}"
 POSTGRES_PASSWORD="${DEPLOY_POSTGRES_PASSWORD:-}"
-SECRET_KEY="${DEPLOY_SECRET_KEY:-}"
 GITHUB_TOKEN="${DEPLOY_GITHUB_TOKEN:-}"
 GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 RESET_DB=false
@@ -155,8 +151,6 @@ UV_EXTRAS=""
 HOST_VENV=""
 HOST_VENV_ROOT=""
 HOST_CONF=""
-SHARED_DIR=""
-SHARED_NETWORK=""
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -253,23 +247,6 @@ while [ $# -gt 0 ]; do
             shift
             HOST_CONF="$1"
             ;;
-        # This environment's shared directory on the host ([server] shared).
-        --shared-dir)
-            shift
-            SHARED_DIR="$1"
-            ;;
-        # This environment's shared network ([server] network = shared).
-        --shared-network)
-            shift
-            SHARED_NETWORK="$1"
-            ;;
-        --secret-key)
-            shift
-            SECRET_KEY="$1"
-            ;;
-        --secret-key=*)
-            SECRET_KEY="${1#*=}"
-            ;;
         --github-token)
             shift
             GITHUB_TOKEN="$1"
@@ -361,7 +338,7 @@ for _s in "${SERVICES[@]}"; do
 done
 
 # The values are read; nothing this script starts needs a second copy.
-unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_GITHUB_TOKEN DEPLOY_DATABASE_URL
+unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_GITHUB_TOKEN DEPLOY_DATABASE_URL
 
 # Check prerequisites. A render needs only the compose CLI, not the daemon.
 if ! command -v docker &> /dev/null; then
@@ -386,18 +363,16 @@ case "$DATABASE_KIND" in
     *) echo "ERROR: --database must be postgres, sqlite or external, not '$DATABASE_KIND'"; exit 1 ;;
 esac
 
-# Validate required arguments. A postgres stack has always needed all four
-# secrets; a sqlite one has no database password, and the signing key and the
-# bootstrap password belong to servers that sign tokens or seed an admin.
-if [ "$DATABASE_KIND" != postgres ]; then
-    if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ]; then
-        echo "ERROR: --project and --git-url are required"
-        show_usage
-        exit 1
-    fi
-elif [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ] || [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ]; then
-    echo "ERROR: --project, --git-url, --bootstrap-password (or DEPLOY_BOOTSTRAP_PASSWORD), and --postgres-password (or DEPLOY_POSTGRES_PASSWORD) are required"
+# Validate required arguments. A PostgreSQL container needs its password; the
+# bootstrap password is the server's own business, given when the config names
+# one.
+if [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ]; then
+    echo "ERROR: --project and --git-url are required"
     show_usage
+    exit 1
+fi
+if [ "$DATABASE_KIND" = postgres ] && [ -z "$POSTGRES_PASSWORD" ]; then
+    echo "ERROR: a PostgreSQL container needs its password (--postgres-password or DEPLOY_POSTGRES_PASSWORD)"
     exit 1
 fi
 
@@ -421,35 +396,13 @@ if [ "$DEV_MODE" = false ]; then
 fi
 
 
-# Validate password lengths. A sqlite stack checks only the ones it was given.
-if [ -n "$BOOTSTRAP_PASSWORD" ] || [ "$DATABASE_KIND" = postgres ]; then
-    if [ ${#BOOTSTRAP_PASSWORD} -lt 6 ]; then
-        echo "ERROR: Bootstrap password must be at least 6 characters"
-        exit 1
-    fi
-fi
-
-if [ "$DATABASE_KIND" = postgres ] && [ ${#POSTGRES_PASSWORD} -lt 6 ]; then
-    echo "ERROR: Postgres password must be at least 6 characters"
+# Validate password lengths, of the ones given.
+if [ -n "$BOOTSTRAP_PASSWORD" ] && [ ${#BOOTSTRAP_PASSWORD} -lt 6 ]; then
+    echo "ERROR: Bootstrap password must be at least 6 characters"
     exit 1
 fi
-
-# SECRET_KEY must be supplied, never minted here. This used to auto-generate one
-# and print it, which put a live signing key into terminal scrollback, tmux
-# buffers and any log the deploy was piped into. Generating it silently is no
-# better: the value would exist nowhere else, so the next deploy would mint a
-# different one and invalidate every session without saying why.
-#
-# restart.sh has always required it. deploy-conf.sh reads it from `pass`, so the
-# conf-driven path is unaffected. A sqlite stack gets one only when its conf
-# names one: such a server may sign nothing at all (it checks another
-# service's tokens, or none).
-if [ -z "$SECRET_KEY" ] && [ "$DATABASE_KIND" = postgres ]; then
-    echo "ERROR: --secret-key (or DEPLOY_SECRET_KEY) is required." >&2
-    echo "       It signs JWTs, so it must persist across deploys — a fresh key" >&2
-    echo "       invalidates every existing session." >&2
-    echo "       Generate once and store it, then pass it on every deploy:" >&2
-    echo "         openssl rand -hex 32 | pass insert -m <prefix>/<env>/secret-key" >&2
+if [ "$DATABASE_KIND" = postgres ] && [ ${#POSTGRES_PASSWORD} -lt 6 ]; then
+    echo "ERROR: Postgres password must be at least 6 characters"
     exit 1
 fi
 
@@ -589,7 +542,6 @@ export GIT_URL
 export POSTGRES_DB
 export POSTGRES_USER
 export POSTGRES_PASSWORD
-export SECRET_KEY
 export BOOTSTRAP_PASSWORD
 # Assembled here rather than interpolated in the compose file: the password is
 # a mounted secret now, so it is no longer available to compose as a variable.
@@ -613,18 +565,11 @@ export REPO_BRANCH
 # The database, the secrets this deployment has, what the server runs and the
 # services beside it come from the generated core file (lib_compose.sh).
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK PROJECT_NAME
-if [ -n "${SERVER_NETWORK:-}" ] && [ -z "$SHARED_NETWORK" ]; then
-    echo "ERROR: [server] network = shared, but no --shared-network was given"; exit 1
-fi
+export SCRIPTS_DIR PROJECT_NAME
 HAS_GPU=false
 for _p in "${SERVICES[@]}"; do
     _g="SERVICE_${_p//-/_}_GPU"; [ "${!_g:-}" = true ] && HAS_GPU=true
 done
-if [ -n "${SHARED_MODE:-}" ]; then
-    [ -n "$SHARED_DIR" ] || { echo "ERROR: [server] shared is set, but no --shared-dir was given"; exit 1; }
-    mkdir -p "$SHARED_DIR"
-fi
 # A mount whose host directory is missing would be created empty by docker,
 # and the server would start on nothing. Say so instead. (Not for a render,
 # which may run anywhere.)
@@ -639,9 +584,8 @@ if [ "$RENDER_ONLY" = false ]; then
         [ -e "${_m%%:*}" ] || { echo "ERROR: mount ${_m}: no ${_m%%:*} on this host"; exit 1; }
     done
 fi
-HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
-export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS HOST_VENV
+export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS HOST_VENV
 CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
@@ -690,9 +634,8 @@ case "$BASE_STATUS" in
 esac
 export BASE_IMAGE
 
-# Before anything is built or stopped: the shared network exists, and no other
-# deployment holds this host's GPU.
-if [ -n "$SHARED_NETWORK" ]; then ensure_network "$SHARED_NETWORK" || exit 1; fi
+# Before anything is built or stopped: no other deployment holds this host's
+# GPU.
 if [ "$HAS_GPU" = true ]; then check_gpu_free "$COMPOSE_PROJECT_NAME" || exit 1; fi
 
 # A deploy takes the stack down, rebuilds the image and brings it back, so on a

@@ -10,14 +10,13 @@
 # load_shape <host conf>
 #   Reads the services beside the server from the conf setup-conf.sh wrote,
 #   into SERVICES and SERVICE_<name>_IMAGE / _COMMAND / _START /
-#   _HEALTH / _REPLICAS / _GPU / _MOUNTS / _PORT / _ENV, and what is mounted: MOUNTS
-#   and SHARED_MODE.
+#   _HEALTH / _REPLICAS / _GPU / _MOUNTS / _PORT / _ENV, and what is mounted: MOUNTS.
 #   Sourced in a subshell, so nothing else in the conf reaches the caller.
 load_shape() {
     local out
     out="$(bash -c '
         source "$1" >/dev/null || exit 1
-        for v in SHARED_MODE MOUNTS SERVER_NETWORK; do
+        for v in MOUNTS; do
             [ -n "${!v+x}" ] && declare -p "$v"
         done
         if [ -n "${SERVICES+x}" ]; then
@@ -32,18 +31,6 @@ load_shape() {
         fi
         exit 0' _ "$1")" || { echo "ERROR: could not read the services from $1" >&2; return 1; }
     eval "${out//declare /declare -g }"
-}
-
-# ensure_network <name> — create the shared network unless it exists.
-ensure_network() {
-    local err
-    if err="$(docker network inspect "$1" 2>&1 >/dev/null)"; then return 0; fi
-    case "$err" in
-        *"not found"*|*"No such network"*)
-            echo "==> Creating the shared network $1"
-            docker network create "$1" >/dev/null ;;
-        *) echo "ERROR: docker network inspect $1: $err" >&2; return 1 ;;
-    esac
 }
 
 # check_gpu_free <compose project> — fail if a container of another project,
@@ -72,19 +59,13 @@ yaml_list() {
 }
 
 # write_core_override <path>
-#   Reads DATABASE_KIND (postgres|sqlite), HAVE_SECRET_KEY /
-#   HAVE_BOOTSTRAP_PASSWORD (true|false): which secrets this deployment has,
+#   Reads DATABASE_KIND (postgres|sqlite|external), HAVE_BOOTSTRAP_PASSWORD
+#   (true|false): whether the deployment has a bootstrap password,
 #   UV_EXTRAS: the uv extras the image installs, if any, HOST_VENV (1 when
 #   the venv is kept on the host, use_host_venv), what load_shape read
-#   (SERVER_*, SERVICES, MOUNTS, SHARED_MODE, SERVER_NETWORK), SHARED_DIR
-#   (the host's shared directory), SHARED_NETWORK (the host's shared
-#   network), CONTAINER_NAME_PATTERN (the services' container names, %s the
+#   (SERVICES, MOUNTS), CONTAINER_NAME_PATTERN (the services' container names, %s the
 #   service) and PROJECT_NAME, COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where
 #   docker-compose.yml is).
-#
-#   On the shared network every container is reached by its name, which is
-#   the environment's own: the server's SERVER_CONTAINER_NAME, a service's
-#   from CONTAINER_NAME_PATTERN. A service with replicas has no one name.
 #
 #   A gpu service reserves the GPU and is labelled server_hosting.gpu, which
 #   deploy.sh checks so that a host runs one at a time.
@@ -93,7 +74,7 @@ yaml_list() {
 #   postgres password. Written so that, merged with docker-compose.yml, it is
 #   exactly the stack this tooling always brought up (tests/render_check.sh).
 #   sqlite, external: no database service; the server is given its database's
-#   URL (a file under /data or /shared, or a database on the network), and its
+#   URL (a file under /data/db, or a database on the network), and its
 #   data directory is mounted whole at /data and named to it as DATA_DIR.
 #
 #   A service on the server's image is the server's service from
@@ -106,7 +87,6 @@ yaml_list() {
 write_core_override() {
     local path="$1" kind="${DATABASE_KIND:-postgres}"
     local secrets=()
-    [ "${HAVE_SECRET_KEY:-true}" = true ] && secrets+=(secret_key)
     [ "${HAVE_BOOTSTRAP_PASSWORD:-true}" = true ] && secrets+=(bootstrap_password)
     [ "$kind" = postgres ] && secrets+=(postgres_password)
     local svcs=()
@@ -141,26 +121,11 @@ YAML
         for e in "$@"; do echo "      $e"; done
         local vols=() m
         case "$kind" in sqlite|external) vols+=('${DATA_DIR}:/data') ;; esac
-        # Not $([ ro ] && echo :ro): its status, 1 for rw, would stop the
-        # deploy under set -e.
-        case "${SHARED_MODE:-}" in
-            ro) vols+=("${SHARED_DIR:?}:/shared:ro") ;;
-            rw) vols+=("${SHARED_DIR:?}:/shared") ;;
-        esac
         [ -n "${MOUNTS+x}" ] && for m in "${MOUNTS[@]}"; do vols+=("$m"); done
         if [ ${#vols[@]} -gt 0 ]; then
             echo "    volumes:"
             for m in "${vols[@]}"; do echo "      - $m"; done
         fi
-    }
-
-    # The host's shared network, beside the stack's own (which naming any
-    # network replaces unless it is listed too).
-    networks() {
-        [ -n "${SERVER_NETWORK:-}" ] || return 0
-        echo "    networks:"
-        echo "      default: {}"
-        echo "      shared: {}"
     }
 
     {
@@ -202,7 +167,6 @@ YAML
         fi
         local server_env=()
         shared "${server_env[@]}"
-        networks
         # What the server waits for: its database, and the services that start
         # before it.
         local deps=()
@@ -302,15 +266,8 @@ YAML
             else
                 shared "${pe[@]}"
             fi
-            networks
-            unset -n penv
+                unset -n penv
         done
-        if [ -n "${SERVER_NETWORK:-}" ]; then
-            echo "networks:"
-            echo "  shared:"
-            echo "    name: ${SHARED_NETWORK:?}"
-            echo "    external: true"
-        fi
         if [ ${#secrets[@]} -gt 0 ]; then
             echo "secrets:"
             for s in "${secrets[@]}"; do

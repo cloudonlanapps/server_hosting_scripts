@@ -42,10 +42,10 @@ services:
     secrets:
       - source: database_url
         target: /run/secrets/database_url
-      - source: secret_key
-        target: /run/secrets/secret_key
       - source: bootstrap_password
         target: /run/secrets/bootstrap_password
+      - source: secret_key
+        target: /run/secrets/secret_key
     volumes:
       - type: bind
         source: @WORK@/network_database/home/.local/share/server_dev_keeper_main/uploads

@@ -4,7 +4,7 @@ set -e
 # Run from the script's own directory so docker-compose.yml resolves.
 cd "$(dirname "$0")"
 
-# Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS --secret-key KEY [options]
+# Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS [options]
 #
 # Reads non-secret deployment config from $DATA_DIR/.deploy.env (saved by deploy.sh).
 # Only secrets must be provided on the command line.
@@ -13,14 +13,14 @@ cd "$(dirname "$0")"
 #   --project NAME              Project name (used to find data directory and config)
 #   --bootstrap-password PASS   Password for the bootstrap admin user (can be changed on each run)
 #   --postgres-password PASS    Database password (must match existing database)
-#   --secret-key KEY            JWT signing key (changing it invalidates existing user sessions)
+#              JWT signing key (changing it invalidates existing user sessions)
 #
 # Options:
 #   --git-branch BRANCH         Git branch (required in server mode, not used in dev mode). Used to locate the deployment config.
 #   --dev                       Restart development containers
 
 show_usage() {
-    echo "Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS --secret-key KEY [options]"
+    echo "Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS [options]"
     echo ""
     echo "Reads deployment config (port, data-dir, allowed-websites, etc.) from"
     echo "the .deploy.env file saved by deploy.sh. Only secrets are needed here."
@@ -29,7 +29,7 @@ show_usage() {
     echo "  --project NAME              Project name (used to find data directory and config)"
     echo "  --bootstrap-password PASS   Password for the bootstrap admin user (can be changed on each run)"
     echo "  --postgres-password PASS    Database password (must match existing database)"
-    echo "  --secret-key KEY            JWT signing key (changing it invalidates existing user sessions)"
+    echo "             JWT signing key (changing it invalidates existing user sessions)"
     echo ""
     echo "Options:"
     echo "  --git-branch BRANCH         Git branch (required in server mode, not used in dev mode). Used to locate the deployment config."
@@ -37,13 +37,13 @@ show_usage() {
     echo ""
     echo "Examples:"
     echo "  # Restart main branch (default):"
-    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --secret-key KEY"
+    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123"
     echo ""
     echo "  # Restart release branch:"
-    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --secret-key KEY --git-branch release"
+    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --git-branch release"
     echo ""
     echo "  # Restart dev:"
-    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --secret-key KEY --dev"
+    echo "  ./restart.sh --project myproduct --bootstrap-password pass123 --postgres-password dbpass123 --dev"
 }
 
 PROJECT_NAME=""
@@ -51,7 +51,6 @@ PROJECT_NAME=""
 # deploy.sh. A flag, when given, wins.
 BOOTSTRAP_PASSWORD="${DEPLOY_BOOTSTRAP_PASSWORD:-}"
 POSTGRES_PASSWORD="${DEPLOY_POSTGRES_PASSWORD:-}"
-SECRET_KEY="${DEPLOY_SECRET_KEY:-}"
 GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 DEV_MODE=false
 GIT_BRANCH=""
@@ -96,13 +95,6 @@ while [ $# -gt 0 ]; do
         --postgres-password=*)
             POSTGRES_PASSWORD="${1#*=}"
             ;;
-        --secret-key)
-            shift
-            SECRET_KEY="$1"
-            ;;
-        --secret-key=*)
-            SECRET_KEY="${1#*=}"
-            ;;
         --dev)
             DEV_MODE=true
             ;;
@@ -113,14 +105,6 @@ while [ $# -gt 0 ]; do
         --host-conf)
             shift
             HOST_CONF="$1"
-            ;;
-        --shared-dir)
-            shift
-            SHARED_DIR="$1"
-            ;;
-        --shared-network)
-            shift
-            SHARED_NETWORK="$1"
             ;;
         --stack-name)
             shift
@@ -157,7 +141,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_SECRET_KEY DEPLOY_DATABASE_URL
+unset DEPLOY_BOOTSTRAP_PASSWORD DEPLOY_POSTGRES_PASSWORD DEPLOY_DATABASE_URL
 
 # Validate required arguments. The secrets a stack needs depend on its
 # database, which .deploy.env records, so they are checked once it is loaded.
@@ -202,9 +186,8 @@ source "$DEPLOY_CONFIG"
 
 # Stacks deployed before the database became a choice are postgres.
 DATABASE_KIND="${DATABASE_KIND:-postgres}"
-if [ "$DATABASE_KIND" = postgres ] && { [ -z "$BOOTSTRAP_PASSWORD" ] || [ -z "$POSTGRES_PASSWORD" ] || [ -z "$SECRET_KEY" ]; }; then
-    echo "ERROR: --bootstrap-password, --postgres-password, and --secret-key are required"
-    show_usage
+if [ "$DATABASE_KIND" = postgres ] && [ -z "$POSTGRES_PASSWORD" ]; then
+    echo "ERROR: a PostgreSQL container needs its password (DEPLOY_POSTGRES_PASSWORD)"
     exit 1
 fi
 case "$DATABASE_KIND" in
@@ -244,7 +227,6 @@ export GIT_URL
 export POSTGRES_PASSWORD
 export POSTGRES_USER="$PROJECT_NAME"
 export POSTGRES_DB="$PROJECT_NAME"
-export SECRET_KEY
 export BOOTSTRAP_PASSWORD
 # Assembled here for the same reason as in deploy.sh: the password is a mounted
 # secret now, so compose can no longer interpolate it into the URL.
@@ -275,11 +257,9 @@ for _s in "${SERVICES[@]}"; do
     _i="SERVICE_${_s//-/_}_IMAGE"; [ -n "${!_i:-}" ] || OWN_IMAGE_SERVICES+=("$_s")
 done
 SCRIPTS_DIR="$(pwd)"
-export SCRIPTS_DIR SHARED_DIR SHARED_NETWORK PROJECT_NAME
-if [ -n "${SHARED_NETWORK:-}" ]; then ensure_network "$SHARED_NETWORK" || exit 1; fi
-HAVE_SECRET_KEY=false; [ -n "$SECRET_KEY" ] && HAVE_SECRET_KEY=true
+export SCRIPTS_DIR PROJECT_NAME
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
-export DATABASE_KIND HAVE_SECRET_KEY HAVE_BOOTSTRAP_PASSWORD
+export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD
 CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")

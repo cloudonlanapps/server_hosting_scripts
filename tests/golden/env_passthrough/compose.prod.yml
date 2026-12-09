@@ -75,14 +75,14 @@ services:
     secrets:
       - source: database_url
         target: /run/secrets/database_url
-      - source: secret_key
-        target: /run/secrets/secret_key
       - source: bootstrap_password
         target: /run/secrets/bootstrap_password
       - source: postgres_password
         target: /run/secrets/postgres_password
       - source: api_key
         target: /run/secrets/api_key
+      - source: secret_key
+        target: /run/secrets/secret_key
     volumes:
       - type: bind
         source: @WORK@/env_passthrough/home/.local/share/server_passthrough_release/uploads

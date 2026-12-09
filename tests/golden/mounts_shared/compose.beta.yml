@@ -14,7 +14,7 @@ services:
         - source: gh_token
     container_name: reader-beta_release-server
     environment:
-      AUTH_PUBLIC_KEY_PATH: /shared/auth/public_key.pem
+      AUTH_PUBLIC_KEY_PATH: <shared>/auth/public_key.pem
       CORS_ALLOWED_ORIGINS: https://beta-reader.example.org
       DATA_DIR: /data
       DATABASE_KIND: sqlite
@@ -61,12 +61,6 @@ services:
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_hosting_shared
-        target: /shared
-        read_only: true
-        bind:
-          create_host_path: true
-      - type: bind
         source: @WORK@/mounts_shared/home/models
         target: /models
         read_only: true
@@ -94,7 +88,7 @@ services:
     deploy:
       replicas: 1
     environment:
-      AUTH_PUBLIC_KEY_PATH: /shared/auth/public_key.pem
+      AUTH_PUBLIC_KEY_PATH: <shared>/auth/public_key.pem
       CORS_ALLOWED_ORIGINS: https://beta-reader.example.org
       DATA_DIR: /data
       DATABASE_KIND: sqlite
@@ -135,12 +129,6 @@ services:
       - type: bind
         source: @WORK@/mounts_shared/home/.local/share/server_reader_beta_release
         target: /data
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_hosting_shared
-        target: /shared
-        read_only: true
         bind:
           create_host_path: true
       - type: bind

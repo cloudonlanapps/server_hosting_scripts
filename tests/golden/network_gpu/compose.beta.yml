@@ -30,8 +30,7 @@ services:
       disable: true
     image: cl_jobs-beta_release-server
     networks:
-      default: {}
-      shared: {}
+      default: null
     pull_policy: never
     restart: unless-stopped
     secrets:
@@ -86,8 +85,7 @@ services:
       start_period: 1m0s
     image: cl_jobs-beta_release-server
     networks:
-      default: {}
-      shared: {}
+      default: null
     ports:
       - mode: ingress
         target: 8000
@@ -154,8 +152,7 @@ services:
     labels:
       server_hosting.gpu: "true"
     networks:
-      default: {}
-      shared: {}
+      default: null
     pull_policy: never
     restart: unless-stopped
     secrets:
@@ -180,9 +177,6 @@ services:
 networks:
   default:
     name: cl_jobs-beta_release_default
-  shared:
-    name: server_hosting
-    external: true
 secrets:
   database_url:
     name: cl_jobs-beta_release_database_url

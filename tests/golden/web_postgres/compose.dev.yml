@@ -54,7 +54,6 @@ services:
       ENVIRONMENT: development
       FEATURE_FLAG_ENABLED: "true"
       LOGIN_URL: http://192.0.2.10:8001
-      MAX_VIDEO_UPLOAD_SIZE_MB: "50"
       POSTGRES_DB: webapp
       POSTGRES_USER: webapp
       PROJECT_NAME: webapp
@@ -82,14 +81,14 @@ services:
     secrets:
       - source: database_url
         target: /run/secrets/database_url
-      - source: secret_key
-        target: /run/secrets/secret_key
       - source: bootstrap_password
         target: /run/secrets/bootstrap_password
       - source: postgres_password
         target: /run/secrets/postgres_password
       - source: encryption_key
         target: /run/secrets/encryption_key
+      - source: secret_key
+        target: /run/secrets/secret_key
     volumes:
       - type: bind
         source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_dev/uploads

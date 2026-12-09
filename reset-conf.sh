@@ -30,18 +30,19 @@ CONF_FILE="$1"; ENV="$2"
 # shellcheck disable=SC1090
 source "$CONF_FILE"
 
-# Both work on the postgres container (a dump, a TRUNCATE). A sqlite
-# deployment keeps its database as a file in its data directory, which this
-# script does not yet handle: refuse rather than fail half-way.
-if [ "${DATABASE_KIND:-postgres}" != postgres ]; then
-    echo "ERROR: $PROJECT keeps its database in sqlite; reset handles postgres only." >&2
-    echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
-    exit 1
-fi
 [ -n "${PROJECT:-}" ] || { echo "ERROR: $CONF_FILE must define PROJECT"; exit 1; }
 if [ -z "${ENVS+x}" ] || [ ${#ENVS[@]} -eq 0 ]; then echo "ERROR: $CONF_FILE must define ENVS=(...)"; exit 1; fi
 ENV_OK=false; for e in "${ENVS[@]}"; do [ "$e" = "$ENV" ] && ENV_OK=true && break; done
 [ "$ENV_OK" = true ] || { echo "ERROR: Unknown env '$ENV'. Allowed: ${ENVS[*]}"; exit 1; }
+
+# Both work on the PostgreSQL container (a dump, a TRUNCATE). A sqlite or an
+# external database is not handled yet: refuse rather than fail half-way.
+_dbk="${ENV}_DATABASE_KIND"
+if [ "${!_dbk:-}" != postgres ]; then
+    echo "ERROR: $PROJECT $ENV has no PostgreSQL container (${!_dbk:-unknown}); reset handles that only." >&2
+    echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
+    exit 1
+fi
 
 GIT_BRANCH_VAR="${ENV}_GIT_BRANCH"; GIT_BRANCH="${!GIT_BRANCH_VAR:-}"
 if [ "$ENV" != "dev" ] && [ -z "$GIT_BRANCH" ]; then echo "ERROR: $CONF_FILE must define $GIT_BRANCH_VAR"; exit 1; fi
