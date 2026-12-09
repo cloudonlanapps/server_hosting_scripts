@@ -102,6 +102,11 @@ while [ $# -gt 0 ]; do
             shift
             GIT_BRANCH="$1"
             ;;
+        # The environment the host conf is read for (prod, beta or dev).
+        --env)
+            shift
+            HOST_ENV="$1"
+            ;;
         --host-conf)
             shift
             HOST_CONF="$1"
@@ -249,7 +254,8 @@ export ENVIRONMENT
 # inherited here). Emit the names-only override so compose forwards them.
 SERVICES=()
 if [ -n "${HOST_CONF:-}" ]; then
-    load_shape "$HOST_CONF" || exit 1
+    [ -n "${HOST_ENV:-}" ] || { echo "ERROR: --host-conf needs --env"; exit 1; }
+    load_shape "$HOST_CONF" "$HOST_ENV" || exit 1
 fi
 # The services on the server's image get the server's settings.
 OWN_IMAGE_SERVICES=()

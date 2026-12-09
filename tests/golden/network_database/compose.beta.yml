@@ -16,7 +16,6 @@ services:
     environment:
       CORS_ALLOWED_ORIGINS: https://beta-keeper.example.org
       DATA_DIR: /data
-      DATABASE_KIND: external
       ENVIRONMENT: production
       PROJECT_NAME: keeper
       STATIC_DIR: /data/static
@@ -45,16 +44,6 @@ services:
       - source: bootstrap_password
         target: /run/secrets/bootstrap_password
     volumes:
-      - type: bind
-        source: @WORK@/network_database/home/.local/share/server_keeper_beta_release/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/network_database/home/.local/share/server_keeper_beta_release/static
-        target: /data/static
-        bind:
-          create_host_path: true
       - type: bind
         source: @WORK@/network_database/home/.local/share/server_keeper_beta_release
         target: /data

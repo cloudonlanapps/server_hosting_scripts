@@ -55,7 +55,7 @@ ARGS=(--project "$PROJECT" --git-url "$GIT_URL")
 [ ${#EXTRA_PLAIN_NAMES[@]} -gt 0 ] && ARGS+=(--extra-env-names "${EXTRA_PLAIN_NAMES[*]}")
 [ ${#EXTRA_SECRET_NAMES[@]} -gt 0 ] && ARGS+=(--extra-secret-env-names "${EXTRA_SECRET_NAMES[*]}")
 ARGS+=(--database "$DATABASE_KIND")
-ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
+ARGS+=(--env "$ENV" --host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
 [ -n "$UV_EXTRAS" ] && ARGS+=(--extras "$UV_EXTRAS")
 # use_host_venv: this environment's venv on the host, in a folder per company
 # and project that every environment of it shares (#71).

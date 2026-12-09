@@ -47,6 +47,7 @@ services:
       API_DOCS_ENABLED: "false"
       CLUB_NAME: Example Club
       CORS_ALLOWED_ORIGINS: https://beta-app.example.org
+      DATA_DIR: /data
       DEFAULT_COUNTRY_CODE: "91"
       EMAIL_FROM_BROADCAST: noreply@example.org
       EMAIL_FROM_TRANSACTIONAL: admin@example.org
@@ -92,13 +93,8 @@ services:
         target: /run/secrets/secret_key
     volumes:
       - type: bind
-        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_beta/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_beta/static
-        target: /data/static
+        source: @WORK@/web_postgres/home/.local/share/acme_product_webapp_beta
+        target: /data
         bind:
           create_host_path: true
 networks:

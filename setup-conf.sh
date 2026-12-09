@@ -234,12 +234,17 @@ if [ -n "${PC_KEYS[server]+x}" ] || case " ${PC_SECTIONS[*]} " in *" server "*) 
     die "[server] is merged into [product]: remove the section."
 fi
 
+case " ${PC_SECTIONS[*]} " in *" mounts "*)
+    die "[mounts] is no longer read. Each mount is mount.<label> = <host path>:<container path>[:ro]" \
+        "in [product], and the same label in [env.<env>] replaces it for that environment." ;;
+esac
+
 # A section this file does not know is an error, not something to skip: a typo
 # in a section name ([server-env], [env.production]) would otherwise drop every
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|email_service|server_env|mounts) return 0 ;;
+        product|tooling|nginx|email_service|server_env) return 0 ;;
         service.*)
             # A service name is a compose service name and part of a shell
             # variable name in the conf: lowercase, digits and '-'.
@@ -264,7 +269,7 @@ done
 for _s in "${PC_SECTIONS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [mounts] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "       Known: [product] [tooling] [nginx] [env.<env>] [email_service] [email_service.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
         echo "              [service.<name>], <name> in lowercase, digits and '-', not server or db" >&2
         exit 1; }
@@ -275,6 +280,7 @@ done
 PRODUCT_KEYS=" company_id project git_url git_token db_type uv_extras "
 for _k in ${PC_KEYS[product]:-}; do
     case "$PRODUCT_KEYS" in *" $_k "*) continue ;; esac
+    case "$_k" in mount.*) continue ;; esac
     case "$_k" in
         name) die "[product] name is no longer read. Remove it: the" \
                   "product's name is the PRODUCT_NAME file in the server repo." ;;
@@ -367,32 +373,70 @@ for e in "${KNOWN_ENVS[@]}"; do
     fi
 done
 
-# [mounts]: <label> = <host path>:<container path>[:ro]. A host path starts at
-# / or ~ (this host's home), or at ./ for a directory kept beside the product
-# config (a broker's configuration); the container path is absolute and not
-# one the tooling mounts itself.
-# mount_spec <where> <spec> — checks one, and sets MOUNT_SPEC to it with the
-# host path made absolute.
+# A host path starts at / or ~ (this host's home), or at ./ for a folder kept
+# beside the product config (a broker's configuration).
+# host_path <where> <path> — sets HOST_PATH to it, made absolute.
+host_path() {
+    case "$2" in
+        "~"|"~/"*) HOST_PATH="$HOME${2#\~}" ;;
+        /*) HOST_PATH="$2" ;;
+        ./*) HOST_PATH="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/${2#./}" ;;
+        *) die "$1: the host path must start with /, ~ or ./: $2" ;;
+    esac
+}
+# A container path the deploy uses itself, or one below it, is not given away.
+tooling_path() {
+    case "$1" in
+        /|/app|/app/*|/data|/data/*|/run|/run/*|/srv/packs|/srv/packs/*|/srv/pyenv|/srv/pyenv/*) return 0 ;;
+    esac
+    return 1
+}
+# mount_spec <where> <spec> — <host path>:<container path>[:ro]: checks one,
+# and sets MOUNT_SPEC to it with the host path made absolute.
 mount_spec() {
     local where="$1" _m="$2" _h _c _o _x
     conf_safe "$where" "$_m"
     IFS=: read -r _h _c _o _x <<<"$_m"
-    case "$_h" in
-        "~"|"~/"*) _h="$HOME${_h#\~}" ;;
-        /*) ;;
-        ./*) _h="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/${_h#./}" ;;
-        *) echo "ERROR: $DEFAULTS_FILE: $where: the host path must start with /, ~ or ./: $_m" >&2; exit 1 ;;
-    esac
-    case "$_c" in /data|/data/*|/shared|/shared/*|/app|/app/*|/run/*|/) echo "ERROR: $DEFAULTS_FILE: $where: $_c is the tooling's own" >&2; exit 1 ;; /*) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the container path must be absolute: $_m" >&2; exit 1 ;; esac
-    case "$_o" in ''|ro) ;; *) echo "ERROR: $DEFAULTS_FILE: $where: the only option is ro: $_m" >&2; exit 1 ;; esac
-    [ -z "$_x" ] || { echo "ERROR: $DEFAULTS_FILE: $where: <host path>:<container path>[:ro], got: $_m" >&2; exit 1; }
+    host_path "$where" "$_h"; _h="$HOST_PATH"
+    case "$_c" in /*) ;; *) die "$where: the container path must be absolute: $_m" ;; esac
+    tooling_path "${_c%/}" && die "$where: $_c is the tooling's own"
+    case "$_o" in ''|ro) ;; *) die "$where: the only option is ro: $_m" ;; esac
+    [ -z "$_x" ] || die "$where: <host path>:<container path>[:ro], got: $_m"
     MOUNT_SPEC="$_h:$_c${_o:+:$_o}"
 }
-MOUNTS=()
-for _k in ${PC_KEYS[mounts]:-}; do
-    mount_spec "[mounts] $_k" "${PC[mounts.$_k]}"
-    MOUNTS+=("$MOUNT_SPEC")
+# mount.<label> in [product], for every environment; the same label in
+# [env.<env>] replaces it there. uploads, static and db are reserved: a host
+# path only, for a folder the app always sees at /data/uploads, /data/static
+# and /data/db (db: the PostgreSQL container's data with a container).
+declare -A ENV_MOUNTS ENV_RESERVED
+for e in "${KNOWN_ENVS[@]}"; do
+    _labels=()
+    for _k in ${PC_KEYS[product]:-} ${PC_KEYS[env.$e]:-}; do
+        case "$_k" in mount.*) ;; *) continue ;; esac
+        case " ${_labels[*]} " in *" ${_k#mount.} "*) ;; *) _labels+=("${_k#mount.}") ;; esac
+    done
+    ENV_MOUNTS[$e]=""
+    for _l in ${_labels[@]+"${_labels[@]}"}; do
+        if [ -n "${PC[env.$e.mount.$_l]+x}" ]; then _where="[env.$e] mount.$_l"; _m="${PC[env.$e.mount.$_l]}"
+        else _where="[product] mount.$_l"; _m="${PC[product.mount.$_l]}"; fi
+        [[ "$_l" =~ ^[a-z][a-z0-9_-]*$ ]] \
+            || die "$_where: a label is lowercase letters, digits, - and _, starting with a letter"
+        [ -n "$_m" ] || die "$_where is empty"
+        case "$_l" in
+            uploads|static|db)
+                conf_safe "$_where" "$_m"
+                case "$_m" in *:*) die "$_where takes a host path only, without a container path or :ro: $_m" ;; esac
+                if [ "$_l" = db ] && [ "${DB_KIND[$e]}" = external ]; then
+                    die "$_where: the database is not on this host (db_url is given), so there is nothing to mount"
+                fi
+                host_path "$_where" "$_m"; ENV_RESERVED[$e.$_l]="$HOST_PATH" ;;
+            *)
+                mount_spec "$_where" "$_m"
+                ENV_MOUNTS[$e]="${ENV_MOUNTS[$e]}${ENV_MOUNTS[$e]:+$'\n'}$MOUNT_SPEC" ;;
+        esac
+    done
 done
+
 # [service.<name>]: a service beside the server.
 #   image    a published image (eclipse-mosquitto:2); without one, the
 #            server's own image, with the server's settings, secrets and mounts
@@ -492,7 +536,7 @@ for e in "${KNOWN_ENVS[@]}"; do
     for _k in ${PC_KEYS[env.$e]:-}; do
         case "$ENV_KEYS" in *" $_k "*) continue ;; esac
         case "$_k" in
-            port.*) continue ;;
+            port.*|mount.*) continue ;;
             secret_key) die "[env.$e] secret_key is no longer read. Put it in [server_env.$e] as" \
                             "secret_key = @<pass entry>: the app still gets /run/secrets/secret_key." ;;
             git_token|github_token) die "[env.$e] $_k is no longer read. The token that clones the server repo" \
@@ -757,11 +801,6 @@ render_conf() {
     [ -n "${PRODUCT_STACK_PREFIX:-}" ] && echo "STACK_PREFIX=\"$PRODUCT_STACK_PREFIX\""
     # Only when it is not the default, so a postgres product's conf is unchanged.
     [ -n "$GIT_TOKEN" ] && echo "GIT_TOKEN_PASS=\"$(pass_of "$GIT_TOKEN")\""
-    if [ ${#MOUNTS[@]} -gt 0 ]; then
-        echo "MOUNTS=("
-        for _m in "${MOUNTS[@]}"; do echo "    \"$_m\""; done
-        echo ")"
-    fi
     if [ ${#SERVICE_NAMES[@]} -gt 0 ]; then
         echo
         echo "# Services beside the server: a published image, or the server's own"
@@ -824,6 +863,16 @@ render_conf() {
         [ -n "$_bp" ] && echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$_bp")\""
         _x="$(extras_of "$e")"
         [ -n "$_x" ] && echo "${e}_UV_EXTRAS=\"$_x\""
+        # The mounts: the reserved folders moved off the data folder, and the
+        # others, <host path>:<container path>[:ro].
+        for _l in uploads static db; do
+            [ -n "${ENV_RESERVED[$e.$_l]:-}" ] && echo "${e}_MOUNT_${_l^^}=\"${ENV_RESERVED[$e.$_l]}\""
+        done
+        if [ -n "${ENV_MOUNTS[$e]}" ]; then
+            echo "${e}_MOUNTS=("
+            while IFS= read -r _m; do echo "    \"$_m\""; done <<< "${ENV_MOUNTS[$e]}"
+            echo ")"
+        fi
         echo
     done
     echo "# The app's settings. A value starting with '@' is read from pass and"

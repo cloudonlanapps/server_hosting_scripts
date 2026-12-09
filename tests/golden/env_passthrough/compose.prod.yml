@@ -45,6 +45,7 @@ services:
         required: true
     environment:
       CORS_ALLOWED_ORIGINS: https://app.example.org
+      DATA_DIR: /data
       ENVIRONMENT: production
       LEARNING_LANGUAGE: mar
       PORT: "8000"
@@ -85,13 +86,8 @@ services:
         target: /run/secrets/secret_key
     volumes:
       - type: bind
-        source: @WORK@/env_passthrough/home/.local/share/server_passthrough_release/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/env_passthrough/home/.local/share/server_passthrough_release/static
-        target: /data/static
+        source: @WORK@/env_passthrough/home/.local/share/server_passthrough_release
+        target: /data
         bind:
           create_host_path: true
 networks:

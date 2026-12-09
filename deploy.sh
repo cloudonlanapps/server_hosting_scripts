@@ -243,6 +243,11 @@ while [ $# -gt 0 ]; do
             ;;
         # The host conf setup-conf.sh wrote: what the server runs and the
         # services beside it are read from it (lib_compose.sh load_shape).
+        # The environment the host conf is read for (prod, beta or dev).
+        --env)
+            shift
+            HOST_ENV="$1"
+            ;;
         --host-conf)
             shift
             HOST_CONF="$1"
@@ -327,7 +332,8 @@ done
 # What the server runs and the services beside it: from the host conf.
 SERVICES=()
 if [ -n "$HOST_CONF" ]; then
-    load_shape "$HOST_CONF" || exit 1
+    [ -n "${HOST_ENV:-}" ] || { echo "ERROR: --host-conf needs --env"; exit 1; }
+    load_shape "$HOST_CONF" "$HOST_ENV" || exit 1
 fi
 # The services on a published image, pulled before the stack is stopped, and
 # the ones on the server's image, which get the server's settings.
@@ -576,6 +582,9 @@ done
 if [ "$RENDER_ONLY" = false ]; then
     _all_mounts=()
     [ -n "${MOUNTS+x}" ] && _all_mounts+=("${MOUNTS[@]}")
+    for _m in "${MOUNT_UPLOADS:-}" "${MOUNT_STATIC:-}" "${MOUNT_DB:-}"; do
+        [ -n "$_m" ] && _all_mounts+=("$_m:reserved")
+    done
     for _s in "${SERVICES[@]}"; do
         _mv="SERVICE_${_s//-/_}_MOUNTS"
         if [ -n "$(eval "echo \${${_mv}+x}")" ]; then _mv="${_mv}[@]"; _all_mounts+=("${!_mv}"); fi

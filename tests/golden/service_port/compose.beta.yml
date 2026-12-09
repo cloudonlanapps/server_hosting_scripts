@@ -47,7 +47,6 @@ services:
     environment:
       CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: production
       MQTT_PUBLIC_PORT: "9062"
       MQTT_URL: mqtt://broker:1883
@@ -80,16 +79,6 @@ services:
         target: /run/secrets/database_url
     volumes:
       - type: bind
-        source: @WORK@/service_port/home/.local/share/server_jobs_beta_release/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/service_port/home/.local/share/server_jobs_beta_release/static
-        target: /data/static
-        bind:
-          create_host_path: true
-      - type: bind
         source: @WORK@/service_port/home/.local/share/server_jobs_beta_release
         target: /data
         bind:
@@ -114,7 +103,6 @@ services:
     environment:
       CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: production
       MQTT_PUBLIC_PORT: "9062"
       MQTT_URL: mqtt://broker:1883
@@ -145,16 +133,6 @@ services:
         target: /run/secrets/database_url
     volumes:
       - type: bind
-        source: @WORK@/service_port/home/.local/share/server_jobs_beta_release/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/service_port/home/.local/share/server_jobs_beta_release/static
-        target: /data/static
-        bind:
-          create_host_path: true
-      - type: bind
         source: @WORK@/service_port/home/.local/share/server_jobs_beta_release
         target: /data
         bind:
@@ -173,7 +151,6 @@ services:
       COMPUTE_URL: http://server:8000
       CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: production
       MQTT_PUBLIC_PORT: "9062"
       MQTT_URL: mqtt://broker:1883
@@ -200,16 +177,6 @@ services:
       - source: database_url
         target: /run/secrets/database_url
     volumes:
-      - type: bind
-        source: @WORK@/service_port/home/.local/share/server_jobs_beta_release/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/service_port/home/.local/share/server_jobs_beta_release/static
-        target: /data/static
-        bind:
-          create_host_path: true
       - type: bind
         source: @WORK@/service_port/home/.local/share/server_jobs_beta_release
         target: /data

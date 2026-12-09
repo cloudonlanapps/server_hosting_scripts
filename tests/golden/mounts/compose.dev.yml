@@ -14,10 +14,9 @@ services:
         - source: gh_token
     container_name: reader-dev-server
     environment:
-      AUTH_PUBLIC_KEY_PATH: <shared>/auth/public_key.pem
+      AUTH_PUBLIC_KEY_PATH: /keys/auth/public_key.pem
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: development
       PROJECT_NAME: reader
       STATIC_DIR: /data/static
@@ -46,22 +45,12 @@ services:
         target: /run/secrets/database_url
     volumes:
       - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_dev_reader_main/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_dev_reader_main/static
-        target: /data/static
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_dev_reader_main
+        source: @WORK@/mounts/home/.local/share/server_dev_reader_main
         target: /data
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/mounts_shared/home/models
+        source: @WORK@/mounts/home/models
         target: /models
         read_only: true
         bind:
@@ -88,10 +77,9 @@ services:
     deploy:
       replicas: 1
     environment:
-      AUTH_PUBLIC_KEY_PATH: <shared>/auth/public_key.pem
+      AUTH_PUBLIC_KEY_PATH: /keys/auth/public_key.pem
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
-      DATABASE_KIND: sqlite
       ENVIRONMENT: development
       PROJECT_NAME: reader
       STATIC_DIR: /data/static
@@ -117,22 +105,12 @@ services:
         target: /run/secrets/database_url
     volumes:
       - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_dev_reader_main/uploads
-        target: /data/uploads
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_dev_reader_main/static
-        target: /data/static
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/mounts_shared/home/.local/share/server_dev_reader_main
+        source: @WORK@/mounts/home/.local/share/server_dev_reader_main
         target: /data
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/mounts_shared/home/models
+        source: @WORK@/mounts/home/models
         target: /models
         read_only: true
         bind:
