@@ -19,6 +19,13 @@ if [ -s /app/.packs ]; then
     done < /app/.packs
 fi
 
+# The host venv (use_host_venv), mounted by the deploy at /srv/pyenv.
+if [ -n "${UV_PROJECT_ENVIRONMENT:-}" ] && [ ! -f "$UV_PROJECT_ENVIRONMENT/.complete" ]; then
+    echo "ERROR: the host venv $UV_PROJECT_ENVIRONMENT is missing or incomplete."
+    echo "       Deploy this environment again to build it."
+    exit 1
+fi
+
 # A service on the server's image ([service.<name>] in the product config) is
 # started with its command as arguments, and only runs it: the server migrates
 # the database.

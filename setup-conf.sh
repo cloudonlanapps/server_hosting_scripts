@@ -191,7 +191,7 @@ env_ref() {
 # because that is what an environment variable looks like — a translation the
 # config should not have to carry. The product's name for people is not here:
 # it is the server repo's PRODUCT_NAME, read for the deploy prompt.
-INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key database_url "
+INSTALLER_KEYS=" company_id project git_url git_token github_token branch ref port websites bootstrap_password postgres_password secret_key database_url use_host_venv "
 # port.<service>: a service's host port in one environment, read here.
 is_server_key() {
     case "$1" in port.*) return 1 ;; esac
@@ -531,6 +531,10 @@ for e in "${KNOWN_ENVS[@]}"; do
     if [ "$DATABASE_KIND" != postgres ] && [ -n "${PC[env.$e.postgres_password]+x}" ]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] postgres_password, but database_url names the database ($DATABASE_KIND)" >&2; exit 1
     fi
+    # use_host_venv: keep this environment's venv on the host (#71).
+    case "$(pc "env.$e" use_host_venv false)" in true|false) ;; *)
+        echo "ERROR: $DEFAULTS_FILE: [env.$e] use_host_venv must be true or false, got '${PC[env.$e.use_host_venv]}'" >&2; exit 1 ;;
+    esac
     if [ -n "${PC[env.$e.git_token]:-}" ] && [ -n "${PC[env.$e.github_token]:-}" ]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] sets both git_token and github_token; keep git_token" >&2; exit 1
     fi
@@ -812,6 +816,7 @@ render_conf() {
             _spv="$(svc_port_var "$e" "$_n")"; echo "$_spv=\"${!_spv}\""
         done
         [ -n "$_sites" ] && echo "${e}_ALLOWED_WEBSITES=\"$_sites\""
+        [ "$(pc "env.$e" use_host_venv false)" = true ] && echo "${e}_USE_HOST_VENV=\"true\""
         # The API's own public name, for nginx and its certificate. It is the
         # host the server already declares as its base URL, so there is no
         # second setting to disagree with it. Only an https URL has one: a dev

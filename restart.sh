@@ -65,6 +65,8 @@ source "./lib_extra_env.sh"
 source "./lib_compose.sh"
 # shellcheck source=lib_packs.sh
 source "./lib_packs.sh"
+# shellcheck source=lib_host_venv.sh
+source "./lib_host_venv.sh"
 
 # Parse arguments
 while [ $# -gt 0 ]; do
@@ -292,6 +294,17 @@ if [ -f "$PACKS_FILE" ]; then
         exit 1
     fi
     COMPOSE_FILES+=(-f "$PACKS_FILE")
+fi
+# The host venv the deploy built (use_host_venv). A restart builds none.
+HOST_VENV_FILE="$DATA_DIR/docker-compose.host_venv.yml"
+if [ -f "$HOST_VENV_FILE" ]; then
+    _venv="$(sed -n 's/^# host venv: //p' "$HOST_VENV_FILE")"
+    if [ -z "$_venv" ] || [ ! -f "$_venv/.complete" ]; then
+        echo "ERROR: the host venv ${_venv:-?} is missing or incomplete." >&2
+        echo "       Deploy this environment again to build it." >&2
+        exit 1
+    fi
+    COMPOSE_FILES+=(-f "$HOST_VENV_FILE")
 fi
 
 echo "==> Port: $PORT"

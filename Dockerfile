@@ -116,8 +116,11 @@ ENV UV_LINK_MODE=copy
 ARG UV_OFFLINE=
 # The product's uv extras ([server] extras), comma-separated.
 ARG UV_EXTRAS=
-COPY docker-uv-sync.sh /usr/local/bin/docker-uv-sync.sh
-COPY packs.py /usr/local/lib/server_hosting/packs.py
+# Set for use_host_venv: the image gets no venv, and the deploy builds one on
+# the host from this image (host-venv-build.sh).
+ARG HOST_VENV=
+COPY docker-uv-sync.sh host-venv-build.sh /usr/local/bin/
+COPY packs.py distrust-emsign-certifi.py /usr/local/lib/server_hosting/
 
 # The dependencies first, from the lock alone: a commit that changes only code
 # reuses this layer, and with it every installed package.
@@ -143,10 +146,10 @@ ENV UV_NO_SYNC=1
 # The app checks outbound TLS against certifi, which still trusts emSign
 # Root CA - G1 while the hosts and the system store above distrust every
 # emSign root. Remove them from the app's bundle too; the script fails the
-# build if one is left.
-COPY distrust-emsign-certifi.py /tmp/distrust-emsign-certifi.py
-RUN /app/.venv/bin/python -I /tmp/distrust-emsign-certifi.py \
-    && rm /tmp/distrust-emsign-certifi.py
+# build if one is left. A host venv gets the same fix when it is built.
+RUN if [ -z "$HOST_VENV" ]; then \
+        /app/.venv/bin/python -I /usr/local/lib/server_hosting/distrust-emsign-certifi.py; \
+    fi
 
 # Copy entrypoint script
 COPY entrypoint.sh /entrypoint.sh

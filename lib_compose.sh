@@ -75,7 +75,8 @@ yaml_list() {
 # write_core_override <path>
 #   Reads DATABASE_KIND (postgres|sqlite), HAVE_SECRET_KEY /
 #   HAVE_BOOTSTRAP_PASSWORD (true|false): which secrets this deployment has,
-#   UV_EXTRAS: the uv extras the image installs, if any, what load_shape read
+#   UV_EXTRAS: the uv extras the image installs, if any, HOST_VENV (1 when
+#   the venv is kept on the host, use_host_venv), what load_shape read
 #   (SERVER_*, SERVICES, MOUNTS, SHARED_MODE, SERVER_NETWORK), SHARED_DIR
 #   (the host's shared directory), SHARED_NETWORK (the host's shared
 #   network), CONTAINER_NAME_PATTERN (the services' container names, %s the
@@ -194,10 +195,11 @@ YAML
         echo "  server:"
         # Named, so the services on it can run the image the server builds.
         [ "$own_image" = true ] && echo "    image: $image"
-        if [ -n "${UV_EXTRAS:-}" ]; then
+        if [ -n "${UV_EXTRAS:-}${HOST_VENV:-}" ]; then
             echo "    build:"
             echo "      args:"
-            echo "        UV_EXTRAS: \"$UV_EXTRAS\""
+            [ -n "${UV_EXTRAS:-}" ] && echo "        UV_EXTRAS: \"$UV_EXTRAS\""
+            [ -n "${HOST_VENV:-}" ] && echo "        HOST_VENV: \"$HOST_VENV\""
         fi
         local server_env=()
         [ -n "${SERVER_APP:-}" ] && server_env+=("APP_MODULE: $(yaml_list "$SERVER_APP" | sed 's/^\[//; s/\]$//')")
