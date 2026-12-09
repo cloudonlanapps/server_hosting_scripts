@@ -31,7 +31,7 @@ services:
       context: @SCRIPTS@
       dockerfile: Dockerfile
       args:
-        BASE_IMAGE: server_hosting_base:148c77930778
+        BASE_IMAGE: server_hosting_base:4ef9b737b29f
         DEPLOY_ID: ""
         GIT_URL: https://git.example.org/acme/webapp_server.git
         REPO_BRANCH: beta_release

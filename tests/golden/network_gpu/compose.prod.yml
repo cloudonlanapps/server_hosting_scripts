@@ -59,7 +59,7 @@ services:
       context: @SCRIPTS@
       dockerfile: Dockerfile
       args:
-        BASE_IMAGE: server_hosting_base:148c77930778
+        BASE_IMAGE: server_hosting_base:4ef9b737b29f
         DEPLOY_ID: ""
         GIT_URL: https://git.example.org/acme/jobs_service.git
         REPO_BRANCH: release

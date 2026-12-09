@@ -83,8 +83,6 @@ show_usage() {
     echo "                      DEPLOY_DATABASE_URL; no postgres password, and the signing"
     echo "                      key and bootstrap password only if the server uses them"
     echo "  --extras A,B        uv extras installed in the image"
-    echo "  --template FILE     the product's own template instead of Dockerfile.base"
-    echo "  --apt \"PKG ...\"     packages added on top of the template"
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
     echo "  Server entry point:  myproduct_server.main:app"
@@ -148,7 +146,6 @@ EXTRA_SECRET_ENV_NAMES=""
 RENDER_ONLY=false
 DATABASE_KIND=postgres
 UV_EXTRAS=""
-REFRESH_ARGS=()
 HOST_CONF=""
 SHARED_DIR=""
 SHARED_NETWORK=""
@@ -258,14 +255,6 @@ while [ $# -gt 0 ]; do
         --shared-network)
             shift
             SHARED_NETWORK="$1"
-            ;;
-        --template)
-            shift
-            REFRESH_ARGS+=(--template "$1")
-            ;;
-        --apt)
-            shift
-            REFRESH_ARGS+=(--apt "$1")
             ;;
         --secret-key)
             shift
@@ -651,38 +640,37 @@ if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
 fi
 
 if [ "$RENDER_ONLY" = true ]; then
-    BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
+    BASE_IMAGE="$(./refresh-base.sh --print-tag)"
     export BASE_IMAGE
     echo "==> Render only: the compose config this deploy would bring up"
     docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" config
     exit 0
 fi
 
-# The template (Dockerfile.base) is built once per host and kept. A deploy
-# builds it when this host has none for this Dockerfile.base, and otherwise
-# offers to rebuild it, taking security updates (answer yes on the first deploy
-# after a release is cut). No terminal means no question: the template is
-# reused. This runs before the stack is stopped, so a slow or failed template
-# build leaves the running server alone. DEBIAN_MIRROR and
-# DEBIAN_SECURITY_MIRROR, if set, pick the mirrors for a build.
+# base0 (Dockerfile.base) is built once per host and kept. A deploy builds it
+# when this host has none for this Dockerfile.base, and otherwise offers to
+# rebuild it, taking security updates. No terminal means no question: base0 is
+# reused. This runs before the stack is stopped, so a slow or failed base0
+# build leaves the running server alone. UBUNTU_MIRROR and
+# UBUNTU_SECURITY_MIRROR, if set, pick the mirrors for a build.
 BASE_STATUS=0
-BASE_IMAGE="$(./refresh-base.sh --print-tag "${REFRESH_ARGS[@]}")"
-BASE_BUILT="$(./refresh-base.sh --check "${REFRESH_ARGS[@]}")" || BASE_STATUS=$?
+BASE_IMAGE="$(./refresh-base.sh --print-tag)"
+BASE_BUILT="$(./refresh-base.sh --check)" || BASE_STATUS=$?
 case "$BASE_STATUS" in
     0)
-        echo "==> Template $BASE_IMAGE, built $BASE_BUILT"
+        echo "==> base0 $BASE_IMAGE, built $BASE_BUILT"
         if { true >/dev/tty; } 2>/dev/null; then
-            printf 'Rebuild the template now, taking security updates? [y/N]: ' > /dev/tty
+            printf 'Rebuild base0 now, taking security updates? [y/N]: ' > /dev/tty
             read -r _go < /dev/tty || true
-            case "${_go:-N}" in [yY]*) ./refresh-base.sh "${REFRESH_ARGS[@]}" ;; *) echo "    Reusing it." ;; esac
+            case "${_go:-N}" in [yY]*) ./refresh-base.sh ;; *) echo "    Reusing it." ;; esac
         fi
         ;;
     1)
-        echo "==> No template $BASE_IMAGE on this host yet; building it."
-        ./refresh-base.sh "${REFRESH_ARGS[@]}"
+        echo "==> No base0 $BASE_IMAGE on this host yet; building it."
+        ./refresh-base.sh
         ;;
     *)
-        echo "ERROR: could not check for the template $BASE_IMAGE" >&2
+        echo "ERROR: could not check for base0 $BASE_IMAGE" >&2
         exit 1
         ;;
 esac
@@ -716,8 +704,8 @@ fi
 # broken clone) leaves it up, and the outage is only the restart.
 # No --no-cache: it would also empty uv's cache mount. DEPLOY_ID is the commit
 # the branch names now, resolved here: the build's cache key, so a new commit
-# is fetched and built, and the same one is reused as it is. The template's
-# layers are this host's own image and are never rebuilt here.
+# is fetched and built, and the same one is reused as it is. base0's layers
+# are this host's own image and are never rebuilt here.
 DEPLOY_ID="$(resolve_commit "$GIT_URL" "${REPO_BRANCH:-main}" "$GITHUB_TOKEN")" || {
     echo "ERROR: could not resolve '${REPO_BRANCH:-main}' to a commit; nothing was changed." >&2
     exit 1

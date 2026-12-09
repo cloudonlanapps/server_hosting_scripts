@@ -5,7 +5,7 @@ services:
       context: @SCRIPTS@
       dockerfile: Dockerfile
       args:
-        BASE_IMAGE: server_hosting_base:32a832e9d991
+        BASE_IMAGE: server_hosting_base:4ef9b737b29f
         DEPLOY_ID: ""
         GIT_URL: https://git.example.org/acme/recipe_server.git
         REPO_BRANCH: beta_release
@@ -47,17 +47,17 @@ services:
         target: /run/secrets/database_url
     volumes:
       - type: bind
-        source: @WORK@/image_recipe/home/.local/share/server_recipe_beta_release/uploads
+        source: @WORK@/uv_extras/home/.local/share/server_recipe_beta_release/uploads
         target: /data/uploads
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/image_recipe/home/.local/share/server_recipe_beta_release/static
+        source: @WORK@/uv_extras/home/.local/share/server_recipe_beta_release/static
         target: /data/static
         bind:
           create_host_path: true
       - type: bind
-        source: @WORK@/image_recipe/home/.local/share/server_recipe_beta_release
+        source: @WORK@/uv_extras/home/.local/share/server_recipe_beta_release
         target: /data
         bind:
           create_host_path: true
