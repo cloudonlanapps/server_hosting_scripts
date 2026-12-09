@@ -55,9 +55,9 @@ restart env="": _require-conf
 refresh-base *args:
     @"$SCRIPTS/refresh-base.sh" {{args}}
 
-# Remove the shared packs and host venvs no image on this host needs. Run by
-# hand only; it lists them and asks first. --dry-run lists only, --yes asks
-# nothing.
+# Run by hand only. It lists them and asks first. --dry-run lists only,
+# --yes asks nothing.
+# Remove the packs and host venvs no image on this host needs.
 cleanup *args:
     @"$SCRIPTS/cleanup.sh" {{args}}
 
