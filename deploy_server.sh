@@ -13,7 +13,6 @@
 set -euo pipefail
 
 CONFIG=""
-DO_SYNC=1
 SETUP_ARGS=()
 
 usage() {
@@ -26,7 +25,6 @@ Usage: deploy_server.sh <name>.conf [options]
 Options:
   --upgrade    reconfigure now, whatever the config-schema version says
   --yes        take every default, skip confirmations
-  --no-sync    use the tooling already in the build folder; do not fetch
   -h, --help   this message
 
 The build folder is <config folder>/builds/<name>/. The setup offers to
@@ -45,7 +43,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --upgrade)   SETUP_ARGS+=(--upgrade) ;;
         --yes|-y)    SETUP_ARGS+=(--yes) ;;
-        --no-sync)   DO_SYNC=0 ;;
+        --no-sync)   die "--no-sync is removed: the tooling is always fetched at [tooling] ref" ;;
         -h|--help)   usage; exit 0 ;;
         -*)          die "unknown option: $1" ;;
         *)  [ -z "$CONFIG" ] || die "more than one config file given: $CONFIG and $1"
@@ -119,28 +117,23 @@ tooling_git() {
 mkdir -p "$DIR"
 TOOLING="$DIR/server_hosting_scripts"
 
-if [ "$DO_SYNC" = 1 ]; then
-    if [ -d "$TOOLING/.git" ]; then
-        echo "==> Updating tooling to $TOOLING_REF"
-        git -C "$TOOLING" remote set-url origin "$TOOLING_URL"
-        tooling_git -C "$TOOLING" fetch --quiet --tags origin
-    else
-        echo "==> Fetching tooling at $TOOLING_REF"
-        tooling_git clone --quiet "$TOOLING_URL" "$TOOLING"
-    fi
-    # checkout, not clone --branch: --branch rejects a raw commit. A branch is
-    # checked out as origin has it now.
-    # No chmod: the scripts that run are executable in git, and the libraries
-    # are sourced. Changing a mode makes the next checkout refuse.
-    if git -C "$TOOLING" rev-parse --verify --quiet "refs/remotes/origin/$TOOLING_REF" >/dev/null; then
-        git -C "$TOOLING" checkout --quiet --detach "origin/$TOOLING_REF"
-    else
-        git -C "$TOOLING" checkout --quiet --detach "$TOOLING_REF"
-    fi
-    echo "    at $(git -C "$TOOLING" rev-parse --short HEAD)"
+if [ -d "$TOOLING/.git" ]; then
+    echo "==> Updating tooling to $TOOLING_REF"
+    git -C "$TOOLING" remote set-url origin "$TOOLING_URL"
+    tooling_git -C "$TOOLING" fetch --quiet --tags origin
 else
-    echo "==> --no-sync: leaving $TOOLING as it is"
-    [ -d "$TOOLING" ] || { echo "ERROR: $TOOLING does not exist; run without --no-sync first." >&2; exit 1; }
+    echo "==> Fetching tooling at $TOOLING_REF"
+    tooling_git clone --quiet "$TOOLING_URL" "$TOOLING"
 fi
+# checkout, not clone --branch: --branch rejects a raw commit. A branch is
+# checked out as origin has it now.
+# No chmod: the scripts that run are executable in git, and the libraries
+# are sourced. Changing a mode makes the next checkout refuse.
+if git -C "$TOOLING" rev-parse --verify --quiet "refs/remotes/origin/$TOOLING_REF" >/dev/null; then
+    git -C "$TOOLING" checkout --quiet --detach "origin/$TOOLING_REF"
+else
+    git -C "$TOOLING" checkout --quiet --detach "$TOOLING_REF"
+fi
+echo "    at $(git -C "$TOOLING" rev-parse --short HEAD)"
 
 exec "$TOOLING/setup-conf.sh" --defaults "$CONFIG" --dir "$DIR" ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}
