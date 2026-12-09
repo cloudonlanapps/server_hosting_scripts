@@ -1,6 +1,6 @@
 #!/bin/bash
 # The parts of the stack that depend on how a deployment is shaped, written as
-# a compose file beside the deployment's data and added after
+# a compose file in the deployment's state folder and added after
 # docker-compose.yml, which holds only what every deployment shares.
 #
 # Generated rather than kept as a second static file because the shape decides
@@ -8,39 +8,57 @@
 # from a later file but never take away.
 
 # load_shape <host conf> <env>
-#   Reads the services beside the server from the conf setup-conf.sh wrote,
-#   into SERVICES and SERVICE_<name>_IMAGE / _COMMAND / _START /
-#   _HEALTH / _REPLICAS / _GPU / _MOUNTS / _PORT / _ENV, and what <env>
-#   mounts: MOUNTS (<host>:<container>[:ro]) and MOUNT_UPLOADS / MOUNT_STATIC /
-#   MOUNT_DB (the reserved folders, when moved off the data folder).
-#   Sourced in a subshell, so nothing else in the conf reaches the caller.
+#   Reads from the conf setup-conf.sh wrote, for <env>:
+#     MOUNTS            <host>:<container>[:ro], the mount.<label> mounts
+#     MOUNT_UPLOADS / MOUNT_STATIC / MOUNT_DB
+#                       a reserved folder moved off the data folder
+#     WORKERS           the [worker.<name>] kinds, with WORKER_<name>_IDS,
+#                       _COMMAND and _GPU
+#     WORKER_IDS        every worker id, one container each
+#     DEPS              the dep.<name> names, with DEP_<name>_ENV, and
+#                       DEP_<name>_URL or DEP_<name>_COMPOSE for <env>
+#   <name> in a variable has "-" as "_". Sourced in a subshell, so nothing
+#   else in the conf reaches the caller.
 load_shape() {
     local out
     unset MOUNTS MOUNT_UPLOADS MOUNT_STATIC MOUNT_DB
+    WORKERS=(); WORKER_IDS=(); DEPS=()
     out="$(bash -c '
         source "$1" >/dev/null || exit 1
         e="$2"
-        v="${e}_MOUNTS"
-        if [ -n "$(eval "echo \${$v+x}")" ]; then v="${v}[@]"; MOUNTS=("${!v}"); declare -p MOUNTS; fi
+        isset() { [ -n "$(eval "echo \${$1+x}")" ]; }
+        if isset "${e}_MOUNTS"; then v="${e}_MOUNTS[@]"; MOUNTS=("${!v}"); declare -p MOUNTS; fi
         for l in UPLOADS STATIC DB; do
             v="${e}_MOUNT_$l"; [ -n "${!v:-}" ] && printf "declare MOUNT_%s=%q\n" "$l" "${!v}"
         done
-        if [ -n "${SERVICES+x}" ]; then
-            declare -p SERVICES
-            for n in "${SERVICES[@]}"; do
-                b="SERVICE_${n//-/_}"
-                declare -p "${b}_START" "${b}_REPLICAS" "${b}_ENV" || exit 1
-                for f in IMAGE COMMAND HEALTH GPU MOUNTS PORT; do
-                    [ -n "$(eval "echo \${${b}_$f+x}")" ] && declare -p "${b}_$f"
-                done
+        if isset WORKERS; then
+            declare -p WORKERS
+            for n in "${WORKERS[@]}"; do
+                b="WORKER_${n//-/_}"
+                declare -p "${b}_IDS" "${b}_COMMAND" || exit 1
+                isset "${b}_GPU" && declare -p "${b}_GPU"
             done
         fi
-        exit 0' _ "$1" "${2:?load_shape needs the environment}")" || { echo "ERROR: could not read the services from $1" >&2; return 1; }
+        if isset DEPS; then
+            declare -p DEPS
+            for n in "${DEPS[@]}"; do
+                b="DEP_${n//-/_}"
+                declare -p "${b}_ENV" || exit 1
+                v="${e}_${b}_URL";     [ -n "${!v:-}" ] && printf "declare %s_URL=%q\n" "$b" "${!v}"
+                v="${e}_${b}_COMPOSE"; [ -n "${!v:-}" ] && printf "declare %s_COMPOSE=%q\n" "$b" "${!v}"
+            done
+        fi
+        exit 0' _ "$1" "${2:?load_shape needs the environment}")" || { echo "ERROR: could not read the shape from $1" >&2; return 1; }
     eval "${out//declare /declare -g }"
+    local n v
+    for n in ${WORKERS[@]+"${WORKERS[@]}"}; do
+        v="WORKER_${n//-/_}_IDS[@]"; WORKER_IDS+=("${!v}")
+    done
+    return 0
 }
 
 # check_gpu_free <compose project> — fail if a container of another project,
-# labelled server_hosting.gpu, is running: a host runs one GPU service.
+# labelled server_hosting.gpu, is running: a host runs one GPU worker.
 check_gpu_free() {
     local others
     others="$(docker ps --filter label=server_hosting.gpu=true \
@@ -48,9 +66,9 @@ check_gpu_free() {
         echo "ERROR: could not list the running containers" >&2; return 1; }
     others="$(printf '%s\n' "$others" | awk -v p="$1" 'NF && $1 != p { print "    " $2 " (" $1 ")" }')"
     [ -z "$others" ] && return 0
-    echo "ERROR: this deployment has a GPU service, and this host already runs one:" >&2
+    echo "ERROR: this deployment has a GPU worker, and this host already runs one:" >&2
     echo "$others" >&2
-    echo "       A host runs one GPU service. Stop that one first, or turn gpu off here." >&2
+    echo "       A host runs one GPU worker. Stop that one first." >&2
     return 1
 }
 
@@ -64,46 +82,65 @@ yaml_list() {
     printf '[%s]' "$out"
 }
 
+# dep_check <name> <compose file> — the file has exactly one service, <name>.
+# Prints "healthy" when that service has a healthcheck, "started" when not:
+# what the server waits for.
+dep_check() {
+    local n="$1" f="$2" svcs cfg
+    if ! svcs="$(docker compose -f "$f" config --services 2>&1)"; then
+        echo "ERROR: dep.$n.compose: docker compose cannot read $f:" >&2
+        printf '%s\n' "$svcs" | sed 's/^/    /' >&2
+        return 1
+    fi
+    if [ "$svcs" != "$n" ]; then
+        echo "ERROR: dep.$n.compose: $f must have exactly one service, named $n; it has:" >&2
+        printf '%s\n' "$svcs" | sed 's/^/    /' >&2
+        return 1
+    fi
+    cfg="$(docker compose -f "$f" config --format json)" || return 1
+    if grep -q '"healthcheck"' <<< "$cfg"; then echo healthy; else echo started; fi
+}
+
 # write_core_override <path>
 #   Reads DATABASE_KIND (postgres|sqlite|external), HAVE_BOOTSTRAP_PASSWORD
-#   (true|false): whether the deployment has a bootstrap password,
-#   UV_EXTRAS: the uv extras the image installs, if any, HOST_VENV (1 when
-#   the venv is kept on the host, use_host_venv), what load_shape read
-#   (SERVICES, MOUNTS), CONTAINER_NAME_PATTERN (the services' container names, %s the
-#   service) and PROJECT_NAME, COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where
-#   docker-compose.yml is).
+#   (true|false), UV_EXTRAS, HOST_VENV (1 for use_host_venv), what load_shape
+#   read, CONTAINER_NAME_PATTERN (the containers' names, %s the service),
+#   COMPOSE_PROJECT_NAME and SCRIPTS_DIR (where docker-compose.yml is).
 #
-#   A gpu service reserves the GPU and is labelled server_hosting.gpu, which
-#   deploy.sh checks so that a host runs one at a time.
+#   postgres: a PostgreSQL container, the server waiting for it, and its
+#   password. sqlite, external: no database service; the server is given its
+#   database's URL as a secret.
 #
-#   postgres: the database service, the server waiting on it, and the
-#   postgres password. Written so that, merged with docker-compose.yml, it is
-#   exactly the stack this tooling always brought up (tests/render_check.sh).
-#   sqlite, external: no database service; the server is given its database's
-#   URL (a file under /data/db, or a database on the network), and its
-#   data directory is mounted whole at /data and named to it as DATA_DIR.
+#   Every container of the server's image gets the data folder whole at /data
+#   (DATA_DIR=/data), the reserved folders moved off it, and the mounts.
 #
-#   A service on the server's image is the server's service from
-#   docker-compose.yml (extends), with what this file adds to the server, its
-#   own command and settings, and no build, port or container name. A service
-#   on a published image gets its own settings and nothing of the server's.
-#   start = after: it waits for the server to be healthy, so for the
-#   migrations. start = before: the server waits for it (healthy, if it has a
-#   health check; running, if not).
+#   A worker is the server's service from docker-compose.yml (extends), with
+#   what this file adds to the server, its own command, WORKER_ID and
+#   SERVER_URL, and no build, port or health check. It starts once the server
+#   is healthy. A GPU worker reserves the GPU and is labelled
+#   server_hosting.gpu, which deploy.sh checks so a host runs one at a time.
+#
+#   A dependency with a compose file is included as it is, so its relative
+#   paths stay its own, on this environment's network and in its compose
+#   project. Only its container's name is set, in DEPS_FILE (set here, empty
+#   with none), which goes right after this file. The server waits for it:
+#   healthy if it has a healthcheck, started if not.
 write_core_override() {
     local path="$1" kind="${DATABASE_KIND:-postgres}"
     local secrets=()
     [ "${HAVE_BOOTSTRAP_PASSWORD:-true}" = true ] && secrets+=(bootstrap_password)
     [ "$kind" = postgres ] && secrets+=(postgres_password)
-    local svcs=()
-    [ -n "${SERVICES+x}" ] && svcs=("${SERVICES[@]}")
     local image="${COMPOSE_PROJECT_NAME}-server"
-    local s n b e own_image=false
-    for n in "${svcs[@]}"; do
-        b="SERVICE_${n//-/_}_IMAGE"; [ -n "${!b:-}" ] || own_image=true
+    local s n b e id cond
+    local includes=() dep_names=() dep_conds=()
+    for n in ${DEPS[@]+"${DEPS[@]}"}; do
+        b="DEP_${n//-/_}_COMPOSE"
+        [ -n "${!b:-}" ] || continue
+        cond="$(dep_check "$n" "${!b}")" || return 1
+        includes+=("${!b}"); dep_names+=("$n"); dep_conds+=("$cond")
     done
 
-    # What the server and every service on its image share from this file.
+    # What the server and every worker share from this file.
     shared() {  # shared <extra env lines...>
         if [ ${#secrets[@]} -gt 0 ]; then
             echo "    secrets:"
@@ -127,14 +164,16 @@ YAML
         [ -n "${MOUNT_STATIC:-}" ] && vols+=("$MOUNT_STATIC:/data/static")
         [ -n "${MOUNT_DB:-}" ] && [ "$kind" = sqlite ] && vols+=("$MOUNT_DB:/data/db")
         [ -n "${MOUNTS+x}" ] && for m in "${MOUNTS[@]}"; do vols+=("$m"); done
-        if [ ${#vols[@]} -gt 0 ]; then
-            echo "    volumes:"
-            for m in "${vols[@]}"; do echo "      - $m"; done
-        fi
+        echo "    volumes:"
+        for m in "${vols[@]}"; do echo "      - $m"; done
     }
 
     {
         echo "# Generated by deploy.sh for this deployment; rewritten on every deploy."
+        if [ ${#includes[@]} -gt 0 ]; then
+            echo "include:"
+            for s in "${includes[@]}"; do echo "  - path: $s"; done
+        fi
         echo "services:"
         if [ "$kind" = postgres ]; then
             # The database's files: <data folder>/db, or mount.db's host path.
@@ -165,26 +204,20 @@ YAML
 YAML
         fi
         echo "  server:"
-        # Named, so the services on it can run the image the server builds.
-        [ "$own_image" = true ] && echo "    image: $image"
+        # Named, so the workers can run the image the server builds.
+        [ ${#WORKER_IDS[@]} -gt 0 ] && echo "    image: $image"
         if [ -n "${UV_EXTRAS:-}${HOST_VENV:-}" ]; then
             echo "    build:"
             echo "      args:"
             [ -n "${UV_EXTRAS:-}" ] && echo "        UV_EXTRAS: \"$UV_EXTRAS\""
             [ -n "${HOST_VENV:-}" ] && echo "        HOST_VENV: \"$HOST_VENV\""
         fi
-        local server_env=()
-        shared "${server_env[@]}"
-        # What the server waits for: its database, and the services that start
-        # before it.
-        local deps=()
+        shared
+        # What the server waits for: its database, and the dependencies the
+        # deploy runs.
+        local deps=() i
         [ "$kind" = postgres ] && deps+=("db service_healthy")
-        for n in "${svcs[@]}"; do
-            b="SERVICE_${n//-/_}"
-            local st_var="${b}_START" h_var="${b}_HEALTH"
-            [ "${!st_var}" = before ] || continue
-            if [ -n "${!h_var:-}" ]; then deps+=("$n service_healthy"); else deps+=("$n service_started"); fi
-        done
+        for i in "${!dep_names[@]}"; do deps+=("${dep_names[$i]} service_${dep_conds[$i]}"); done
         if [ ${#deps[@]} -gt 0 ]; then
             echo "    depends_on:"
             for e in "${deps[@]}"; do
@@ -192,89 +225,40 @@ YAML
                 echo "        condition: ${e#* }"
             done
         fi
-        for n in "${svcs[@]}"; do
-            b="SERVICE_${n//-/_}"
-            local img_var="${b}_IMAGE" cmd_var="${b}_COMMAND" rep_var="${b}_REPLICAS"
-            local st_var="${b}_START" h_var="${b}_HEALTH" gpu_var="${b}_GPU" port_var="${b}_PORT"
-            local -n penv="${b}_ENV"
-            local pe=() kv
-            for kv in "${penv[@]}"; do
-                pe+=("${kv%%=*}: $(yaml_list "${kv#*=}" | sed 's/^\[//; s/\]$//')")
-            done
-            echo
-            echo "  $n:"
-            if [ -n "${!img_var:-}" ]; then
-                # A published image, run as it is, with its own settings only.
-                echo "    image: ${!img_var}"
-                echo "    restart: unless-stopped"
-                [ "${!rep_var}" = 1 ] && echo "    container_name: $(printf "${CONTAINER_NAME_PATTERN:?}" "$n")"
-            else
+        for n in ${WORKERS[@]+"${WORKERS[@]}"}; do
+            b="WORKER_${n//-/_}"
+            local ids_var="${b}_IDS[@]" cmd_var="${b}_COMMAND" gpu_var="${b}_GPU"
+            for id in "${!ids_var}"; do
+                echo
+                echo "  $id:"
                 echo "    extends:"
                 echo "      file: ${SCRIPTS_DIR:?}/docker-compose.yml"
                 echo "      service: server"
                 echo "    image: $image"
                 echo "    pull_policy: never"
                 echo "    build: !reset null"
-                if [ "${!rep_var}" = 1 ]; then
-                    echo "    container_name: $(printf "${CONTAINER_NAME_PATTERN:?}" "$n")"
-                else
-                    echo "    container_name: !reset null"
-                fi
-                [ -n "${!port_var:-}" ] || echo "    ports: !reset []"
-            fi
-            # A service with a port: published on its host port for this
-            # environment (SERVICE_PORTS, name=port ...), on every interface,
-            # for there is nothing in front of it.
-            if [ -n "${!port_var:-}" ]; then
-                local hp="" sp
-                for sp in ${SERVICE_PORTS:-}; do [ "${sp%%=*}" = "$n" ] && hp="${sp#*=}"; done
-                [ -n "$hp" ] || { echo "ERROR: service $n has a port but no host port for this environment" >&2; return 1; }
-                echo "    ports: !override"
-                echo "      - \"$hp:${!port_var}\""
-            fi
-            echo "    healthcheck:"
-            if [ -n "${!h_var:-}" ]; then
-                echo "      test: [\"CMD-SHELL\", $(yaml_list "${!h_var}" | sed 's/^\[//; s/\]$//')]"
-                echo "      interval: 10s"
-                echo "      timeout: 5s"
-                echo "      retries: 5"
-                echo "      start_period: 10s"
-            else
+                echo "    container_name: $(printf "${CONTAINER_NAME_PATTERN:?}" "$id")"
+                echo "    ports: !reset []"
+                echo "    healthcheck:"
                 echo "      disable: true"
-            fi
-            # shellcheck disable=SC2086  # the command line, split into words
-            [ -n "${!cmd_var:-}" ] && echo "    command: $(yaml_list ${!cmd_var})"
-            echo "    deploy:"
-            echo "      replicas: ${!rep_var}"
-            if [ "${!gpu_var:-}" = true ]; then
-                echo "      resources:"
-                echo "        reservations:"
-                echo "          devices:"
-                echo "            - driver: nvidia"
-                echo "              count: 1"
-                echo "              capabilities: [gpu]"
-                echo "    labels:"
-                echo "      server_hosting.gpu: \"true\""
-            fi
-            if [ "${!st_var}" = after ]; then
+                # shellcheck disable=SC2086  # the command line, split into words
+                echo "    command: $(yaml_list ${!cmd_var})"
+                if [ "${!gpu_var:-}" = true ]; then
+                    echo "    deploy:"
+                    echo "      resources:"
+                    echo "        reservations:"
+                    echo "          devices:"
+                    echo "            - driver: nvidia"
+                    echo "              count: 1"
+                    echo "              capabilities: [gpu]"
+                    echo "    labels:"
+                    echo "      server_hosting.gpu: \"true\""
+                fi
                 echo "    depends_on:"
                 echo "      server:"
                 echo "        condition: service_healthy"
-            fi
-            if [ -n "${!img_var:-}" ]; then
-                if [ ${#pe[@]} -gt 0 ]; then
-                    echo "    environment:"
-                    for e in "${pe[@]}"; do echo "      $e"; done
-                fi
-                local mnt_var="${b}_MOUNTS[@]" m
-                if [ -n "$(eval "echo \${${b}_MOUNTS+x}")" ]; then
-                    echo "    volumes:"
-                    for m in "${!mnt_var}"; do echo "      - $m"; done
-                fi
-            else
-                shared "${pe[@]}"
-            fi
-                unset -n penv
+                shared "WORKER_ID: \"$id\"" "SERVER_URL: http://server:8000"
+            done
         done
         if [ ${#secrets[@]} -gt 0 ]; then
             echo "secrets:"
@@ -285,12 +269,29 @@ YAML
         fi
     } > "$path"
     chmod 600 "$path"
+
+    # The included dependencies' container names. In a file of their own,
+    # after this one: compose refuses to change an included service in the
+    # file that includes it.
+    DEPS_FILE="${path%.yml}.deps.yml"
+    if [ ${#dep_names[@]} -gt 0 ]; then
+        {
+            echo "# Generated by deploy.sh: the dependencies' container names."
+            echo "services:"
+            for n in "${dep_names[@]}"; do
+                echo "  $n:"
+                echo "    container_name: $(printf "${CONTAINER_NAME_PATTERN:?}" "$n")"
+            done
+        } > "$DEPS_FILE"
+    else
+        rm -f "$DEPS_FILE"; DEPS_FILE=""
+    fi
 }
 
-# database_url_for <kind> — the URL the server is given, mounted as a secret,
-# for the stacks that build their own: postgres reads POSTGRES_USER /
-# POSTGRES_PASSWORD / POSTGRES_DB. sqlite and external stacks are given theirs
-# (DEPLOY_DATABASE_URL, from the product config's database_url).
+# database_url_for <kind> — the URL a PostgreSQL container's server is given,
+# mounted as a secret: postgres reads POSTGRES_USER / POSTGRES_PASSWORD /
+# POSTGRES_DB. sqlite and external stacks are given theirs
+# (DEPLOY_DATABASE_URL, from the product config's db_url).
 database_url_for() {
     case "$1" in
         postgres) printf 'postgresql+asyncpg://%s:%s@db:5432/%s' "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" ;;

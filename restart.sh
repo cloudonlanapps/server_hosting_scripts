@@ -55,8 +55,6 @@ GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 DEV_MODE=false
 GIT_BRANCH=""
 STACK_NAME=""
-EXTRA_ENV_NAMES=""
-EXTRA_SECRET_ENV_NAMES=""
 
 # shellcheck source=lib_extra_env.sh
 source "./lib_extra_env.sh"
@@ -120,22 +118,6 @@ while [ $# -gt 0 ]; do
             ;;
         --git-branch=*)
             GIT_BRANCH="${1#*=}"
-            ;;
-        --extra-env-names)
-            shift
-            EXTRA_ENV_NAMES="$1"
-            ;;
-        --extra-env-names=*)
-            EXTRA_ENV_NAMES="${1#*=}"
-            ;;
-        # Names whose values came from `pass`. These are mounted as secret
-        # files rather than passed as environment entries.
-        --extra-secret-env-names)
-            shift
-            EXTRA_SECRET_ENV_NAMES="$1"
-            ;;
-        --extra-secret-env-names=*)
-            EXTRA_SECRET_ENV_NAMES="${1#*=}"
             ;;
         *)
             echo "ERROR: Unknown option: $1"
@@ -250,18 +232,12 @@ export DB_CONTAINER_NAME SERVER_CONTAINER_NAME CONTAINER_NAME_PATTERN
 export CORS_ALLOWED_ORIGINS
 export ENVIRONMENT
 
-# Generic extra-env passthrough (values already exported by restart-conf.sh and
-# inherited here). Emit the names-only override so compose forwards them.
-SERVICES=()
+# The workers, dependencies and mounts, from the host conf.
+WORKERS=(); WORKER_IDS=(); DEPS=()
 if [ -n "${HOST_CONF:-}" ]; then
     [ -n "${HOST_ENV:-}" ] || { echo "ERROR: --host-conf needs --env"; exit 1; }
     load_shape "$HOST_CONF" "$HOST_ENV" || exit 1
 fi
-# The services on the server's image get the server's settings.
-OWN_IMAGE_SERVICES=()
-for _s in "${SERVICES[@]}"; do
-    _i="SERVICE_${_s//-/_}_IMAGE"; [ -n "${!_i:-}" ] || OWN_IMAGE_SERVICES+=("$_s")
-done
 SCRIPTS_DIR="$(pwd)"
 export SCRIPTS_DIR PROJECT_NAME
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
@@ -269,9 +245,10 @@ export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD
 CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
+[ -n "$DEPS_FILE" ] && COMPOSE_FILES+=(-f "$DEPS_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
-write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${OWN_IMAGE_SERVICES[*]}"
-[ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
+write_env_override "$OVERRIDE_FILE"
+[ -f "$OVERRIDE_FILE" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 # The shared packs the image lists, as the deploy mounted them. A restart makes
 # none: a pack that is gone (removed by hand) needs a deploy.
 PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"

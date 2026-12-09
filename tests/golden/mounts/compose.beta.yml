@@ -1,5 +1,70 @@
 name: reader-beta_release
 services:
+  reader-1:
+    command:
+      - reader-worker
+    container_name: reader-beta_release-reader-1
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      AUTH_PUBLIC_KEY_PATH: /keys/auth/public_key.pem
+      CORS_ALLOWED_ORIGINS: https://beta-reader.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      PROJECT_NAME: reader
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: reader-1
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: reader-beta_release-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+    volumes:
+      - type: bind
+        source: @WORK@/mounts/home/.local/share/server_reader_beta_release
+        target: /data
+        bind:
+          create_host_path: true
+      - type: bind
+        source: @SCRIPTS@/tests/fixtures/mounts/beta_db
+        target: /data/db
+        bind:
+          create_host_path: true
+      - type: bind
+        source: @WORK@/mounts/home/models
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/lexical
+        target: /lexical
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /srv/scratch
+        target: /scratch
+        bind:
+          create_host_path: true
   server:
     build:
       context: @SCRIPTS@
@@ -39,71 +104,6 @@ services:
         target: 8000
         published: "9052"
         protocol: tcp
-    restart: unless-stopped
-    secrets:
-      - source: database_url
-        target: /run/secrets/database_url
-    volumes:
-      - type: bind
-        source: @WORK@/mounts/home/.local/share/server_reader_beta_release
-        target: /data
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @SCRIPTS@/tests/fixtures/mounts/beta_db
-        target: /data/db
-        bind:
-          create_host_path: true
-      - type: bind
-        source: @WORK@/mounts/home/models
-        target: /models
-        read_only: true
-        bind:
-          create_host_path: true
-      - type: bind
-        source: /srv/lexical
-        target: /lexical
-        read_only: true
-        bind:
-          create_host_path: true
-      - type: bind
-        source: /srv/scratch
-        target: /scratch
-        bind:
-          create_host_path: true
-  worker:
-    command:
-      - reader-worker
-    container_name: reader-beta_release-worker
-    depends_on:
-      server:
-        condition: service_healthy
-        required: true
-    deploy:
-      replicas: 1
-    environment:
-      AUTH_PUBLIC_KEY_PATH: /keys/auth/public_key.pem
-      CORS_ALLOWED_ORIGINS: https://beta-reader.example.org
-      DATA_DIR: /data
-      ENVIRONMENT: production
-      PROJECT_NAME: reader
-      STATIC_DIR: /data/static
-      UPLOAD_DIR: /data/uploads
-    healthcheck:
-      test:
-        - CMD
-        - curl
-        - -f
-        - http://localhost:8000/health
-      timeout: 10s
-      interval: 30s
-      retries: 3
-      start_period: 1m0s
-      disable: true
-    image: reader-beta_release-server
-    networks:
-      default: null
-    pull_policy: never
     restart: unless-stopped
     secrets:
       - source: database_url

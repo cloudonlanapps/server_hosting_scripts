@@ -80,10 +80,10 @@ services:
         target: /run/secrets/bootstrap_password
       - source: postgres_password
         target: /run/secrets/postgres_password
-      - source: api_key
-        target: /run/secrets/api_key
-      - source: secret_key
-        target: /run/secrets/secret_key
+      - source: shs_sec_1
+        target: api_key
+      - source: shs_sec_2
+        target: secret_key
     volumes:
       - type: bind
         source: @WORK@/env_passthrough/home/.local/share/server_passthrough_beta_release
@@ -94,9 +94,6 @@ networks:
   default:
     name: passthrough-beta_release_default
 secrets:
-  api_key:
-    name: passthrough-beta_release_api_key
-    environment: API_KEY
   bootstrap_password:
     name: passthrough-beta_release_bootstrap_password
     environment: BOOTSTRAP_PASSWORD
@@ -109,6 +106,9 @@ secrets:
   postgres_password:
     name: passthrough-beta_release_postgres_password
     environment: POSTGRES_PASSWORD
-  secret_key:
-    name: passthrough-beta_release_secret_key
-    environment: SECRET_KEY
+  shs_sec_1:
+    name: passthrough-beta_release_shs_sec_1
+    environment: SHS_SEC_1
+  shs_sec_2:
+    name: passthrough-beta_release_shs_sec_2
+    environment: SHS_SEC_2

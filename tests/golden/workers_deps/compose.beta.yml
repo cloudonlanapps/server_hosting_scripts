@@ -1,0 +1,216 @@
+name: jobs-beta_release
+services:
+  media:
+    command:
+      - jobs-worker
+    container_name: jobs-beta_release-media
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      CACHE_DIR: /data/cache
+      CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      MQTT_URL: mqtt://192.0.2.10:1883
+      PROJECT_NAME: jobs
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: media
+      WORKER_TASKS: thumbnail
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: jobs-beta_release-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_2
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        target: /data
+        bind:
+          create_host_path: true
+  server:
+    build:
+      context: @SCRIPTS@
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: server_hosting_base:4ef9b737b29f
+        DEPLOY_ID: ""
+        GIT_URL: https://git.example.org/acme/jobs_service.git
+        REPO_BRANCH: beta_release
+        UV_OFFLINE: ""
+      secrets:
+        - source: gh_token
+    container_name: jobs-beta_release-server
+    environment:
+      CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      MQTT_URL: mqtt://192.0.2.10:1883
+      PROJECT_NAME: jobs
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+    image: jobs-beta_release-server
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        target: 8000
+        published: "9042"
+        protocol: tcp
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_1
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        target: /data
+        bind:
+          create_host_path: true
+  worker-ocr-1:
+    command:
+      - jobs-worker
+      - --verbose
+    container_name: jobs-beta_release-worker-ocr-1
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      COMPUTE_URL: http://server:8000
+      CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      MQTT_URL: mqtt://192.0.2.10:1883
+      PROJECT_NAME: jobs
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: worker-ocr-1
+      WORKER_TASKS: ocr,layout
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: jobs-beta_release-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_1
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        target: /data
+        bind:
+          create_host_path: true
+  worker-ocr-2:
+    command:
+      - jobs-worker
+      - --verbose
+    container_name: jobs-beta_release-worker-ocr-2
+    depends_on:
+      server:
+        condition: service_healthy
+        required: true
+    environment:
+      COMPUTE_URL: http://server:8000
+      CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
+      DATA_DIR: /data
+      ENVIRONMENT: production
+      LOG_LEVEL: info
+      MQTT_URL: mqtt://192.0.2.10:1883
+      PROJECT_NAME: jobs
+      SERVER_URL: http://server:8000
+      STATIC_DIR: /data/static
+      UPLOAD_DIR: /data/uploads
+      WORKER_ID: worker-ocr-2
+      WORKER_TASKS: ocr,layout
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      timeout: 10s
+      interval: 30s
+      retries: 3
+      start_period: 1m0s
+      disable: true
+    image: jobs-beta_release-server
+    networks:
+      default: null
+    pull_policy: never
+    restart: unless-stopped
+    secrets:
+      - source: database_url
+        target: /run/secrets/database_url
+      - source: shs_sec_1
+        target: api_key
+    volumes:
+      - type: bind
+        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        target: /data
+        bind:
+          create_host_path: true
+networks:
+  default:
+    name: jobs-beta_release_default
+secrets:
+  database_url:
+    name: jobs-beta_release_database_url
+    environment: DATABASE_URL
+  gh_token:
+    name: jobs-beta_release_gh_token
+    environment: GITHUB_TOKEN
+  shs_sec_1:
+    name: jobs-beta_release_shs_sec_1
+    environment: SHS_SEC_1
+  shs_sec_2:
+    name: jobs-beta_release_shs_sec_2
+    environment: SHS_SEC_2

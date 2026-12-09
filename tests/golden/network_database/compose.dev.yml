@@ -43,8 +43,8 @@ services:
         target: /run/secrets/database_url
       - source: bootstrap_password
         target: /run/secrets/bootstrap_password
-      - source: secret_key
-        target: /run/secrets/secret_key
+      - source: shs_sec_1
+        target: secret_key
     volumes:
       - type: bind
         source: @WORK@/network_database/home/.local/share/server_dev_keeper_main
@@ -64,6 +64,6 @@ secrets:
   gh_token:
     name: keeper-dev_gh_token
     environment: GITHUB_TOKEN
-  secret_key:
-    name: keeper-dev_secret_key
-    environment: SECRET_KEY
+  shs_sec_1:
+    name: keeper-dev_shs_sec_1
+    environment: SHS_SEC_1

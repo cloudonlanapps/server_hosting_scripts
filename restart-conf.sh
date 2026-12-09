@@ -21,15 +21,18 @@ source "$SCRIPT_DIR/lib_hostconf.sh"
 load_host_conf "$CONF_FILE" "$ENV" || exit 1
 read_host_secrets || exit 1
 
+# The app's settings for the server and each kind of worker, with their
+# secrets read from pass into this process's environment.
+# shellcheck source=lib_compose.sh
+source "$SCRIPT_DIR/lib_compose.sh"
 # shellcheck source=lib_extra_env.sh
 source "$SCRIPT_DIR/lib_extra_env.sh"
-resolve_extra_env "${ENV}_EXTRA_ENV"   # exports the values, sets the name lists
+load_shape "$CONF_FILE" "$ENV" || exit 1
+build_env_spec "$ENV" || exit 1
 
 echo "==> Restarting ${PROJECT} [${ENV}]"
 
 ARGS=(--project "$PROJECT")
-[ ${#EXTRA_PLAIN_NAMES[@]} -gt 0 ] && ARGS+=(--extra-env-names "${EXTRA_PLAIN_NAMES[*]}")
-[ ${#EXTRA_SECRET_NAMES[@]} -gt 0 ] && ARGS+=(--extra-secret-env-names "${EXTRA_SECRET_NAMES[*]}")
 ARGS+=(--env "$ENV" --host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")

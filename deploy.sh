@@ -142,9 +142,6 @@ GIT_BRANCH=""
 CUSTOM_DATA_DIR=""
 CUSTOM_PORT=""
 ALLOWED_WEBSITES=""
-EXTRA_ENV_NAMES=""
-SERVICE_PORTS=""
-EXTRA_SECRET_ENV_NAMES=""
 RENDER_ONLY=false
 DATABASE_KIND=postgres
 UV_EXTRAS=""
@@ -299,27 +296,6 @@ while [ $# -gt 0 ]; do
         --allowed-websites=*)
             ALLOWED_WEBSITES="${1#*=}"
             ;;
-        # name=port ...: the host port of each service that publishes one.
-        --service-ports)
-            shift
-            SERVICE_PORTS="$1"
-            ;;
-        --extra-env-names)
-            shift
-            EXTRA_ENV_NAMES="$1"
-            ;;
-        --extra-env-names=*)
-            EXTRA_ENV_NAMES="${1#*=}"
-            ;;
-        # Names whose values came from `pass`. These are mounted as secret
-        # files rather than passed as environment entries.
-        --extra-secret-env-names)
-            shift
-            EXTRA_SECRET_ENV_NAMES="$1"
-            ;;
-        --extra-secret-env-names=*)
-            EXTRA_SECRET_ENV_NAMES="${1#*=}"
-            ;;
         *)
             echo "ERROR: Unknown option: $1"
             show_usage
@@ -329,18 +305,16 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-# What the server runs and the services beside it: from the host conf.
-SERVICES=()
+# The workers, dependencies and mounts: from the host conf.
+WORKERS=(); WORKER_IDS=(); DEPS=()
 if [ -n "$HOST_CONF" ]; then
     [ -n "${HOST_ENV:-}" ] || { echo "ERROR: --host-conf needs --env"; exit 1; }
     load_shape "$HOST_CONF" "$HOST_ENV" || exit 1
 fi
-# The services on a published image, pulled before the stack is stopped, and
-# the ones on the server's image, which get the server's settings.
-PULLED=(); OWN_IMAGE_SERVICES=()
-for _s in "${SERVICES[@]}"; do
-    _i="SERVICE_${_s//-/_}_IMAGE"
-    if [ -n "${!_i:-}" ]; then PULLED+=("$_s"); else OWN_IMAGE_SERVICES+=("$_s"); fi
+# The dependencies the deploy runs, from their compose files.
+COMPOSE_DEPS=()
+for _d in ${DEPS[@]+"${DEPS[@]}"}; do
+    _c="DEP_${_d//-/_}_COMPOSE"; [ -n "${!_c:-}" ] && COMPOSE_DEPS+=("$_d")
 done
 
 # The values are read; nothing this script starts needs a second copy.
@@ -527,7 +501,6 @@ ENVIRONMENT=$ENVIRONMENT
 REPO_BRANCH=$REPO_BRANCH
 ALLOWED_WEBSITES=$ALLOWED_WEBSITES
 DATABASE_KIND=$DATABASE_KIND
-SERVICE_PORTS="$SERVICE_PORTS"
 EOF
 chmod 600 "$DEPLOY_CONFIG"
 
@@ -564,17 +537,14 @@ export CORS_ALLOWED_ORIGINS
 export ENVIRONMENT
 export REPO_BRANCH
 
-# Generic extra-env passthrough. The values are already in this process env
-# (exported by deploy-conf.sh and inherited here); we only emit a names-only
-# compose override so compose forwards them into the container. No secret
-# value is written to disk.
-# The database, the secrets this deployment has, what the server runs and the
-# services beside it come from the generated core file (lib_compose.sh).
+# The database, the secrets, the workers and the dependencies come from the
+# generated core file (lib_compose.sh); the app's settings from the env
+# override (lib_extra_env.sh).
 SCRIPTS_DIR="$(pwd)"
 export SCRIPTS_DIR PROJECT_NAME
 HAS_GPU=false
-for _p in "${SERVICES[@]}"; do
-    _g="SERVICE_${_p//-/_}_GPU"; [ "${!_g:-}" = true ] && HAS_GPU=true
+for _w in ${WORKERS[@]+"${WORKERS[@]}"}; do
+    _g="WORKER_${_w//-/_}_GPU"; [ "${!_g:-}" = true ] && HAS_GPU=true
 done
 # A mount whose host directory is missing would be created empty by docker,
 # and the server would start on nothing. Say so instead. (Not for a render,
@@ -585,10 +555,6 @@ if [ "$RENDER_ONLY" = false ]; then
     for _m in "${MOUNT_UPLOADS:-}" "${MOUNT_STATIC:-}" "${MOUNT_DB:-}"; do
         [ -n "$_m" ] && _all_mounts+=("$_m:reserved")
     done
-    for _s in "${SERVICES[@]}"; do
-        _mv="SERVICE_${_s//-/_}_MOUNTS"
-        if [ -n "$(eval "echo \${${_mv}+x}")" ]; then _mv="${_mv}[@]"; _all_mounts+=("${!_mv}"); fi
-    done
     for _m in "${_all_mounts[@]}"; do
         [ -e "${_m%%:*}" ] || { echo "ERROR: mount ${_m}: no ${_m%%:*} on this host"; exit 1; }
     done
@@ -598,13 +564,10 @@ export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS HOST_VENV
 CORE_FILE="$DATA_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
+[ -n "$DEPS_FILE" ] && COMPOSE_FILES+=(-f "$DEPS_FILE")
 OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
-write_extra_env_override "$OVERRIDE_FILE" "$EXTRA_ENV_NAMES" "$EXTRA_SECRET_ENV_NAMES" "server ${OWN_IMAGE_SERVICES[*]}"
-if [ -n "$EXTRA_ENV_NAMES$EXTRA_SECRET_ENV_NAMES" ]; then
-    [ -n "$EXTRA_ENV_NAMES" ] && echo "==> Extra env passed to container: $EXTRA_ENV_NAMES"
-    [ -n "$EXTRA_SECRET_ENV_NAMES" ] && echo "==> Extra secrets mounted in container: $EXTRA_SECRET_ENV_NAMES"
-    COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
-fi
+write_env_override "$OVERRIDE_FILE"
+[ -f "$OVERRIDE_FILE" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 
 if [ "$RENDER_ONLY" = true ]; then
     BASE_IMAGE="$(./refresh-base.sh --print-tag)"
@@ -681,9 +644,9 @@ echo "==> Building the image on $BASE_IMAGE, at ${DEPLOY_ID}..."
 docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" build
 # The services on a published image, pulled while the old stack still runs,
 # for the same reason.
-if [ ${#PULLED[@]} -gt 0 ]; then
-    echo "==> Pulling ${PULLED[*]}..."
-    docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" pull "${PULLED[@]}"
+if [ ${#COMPOSE_DEPS[@]} -gt 0 ]; then
+    echo "==> Pulling ${COMPOSE_DEPS[*]}..."
+    docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" pull --ignore-buildable "${COMPOSE_DEPS[@]}"
 fi
 
 # The shared packs the new image lists (/app/.packs), made now if this host
@@ -694,7 +657,7 @@ PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"
 if [ -n "$PACK_LINES" ]; then
     echo "==> Shared packs: $(grep -c . <<< "$PACK_LINES") in $PACKS_DIR"
     ensure_packs "$BASE_IMAGE" || { echo "ERROR: a pack failed; the running stack is left as it is." >&2; exit 1; }
-    write_packs_override "$PACKS_FILE" server ${OWN_IMAGE_SERVICES[@]+"${OWN_IMAGE_SERVICES[@]}"}
+    write_packs_override "$PACKS_FILE" server ${WORKER_IDS[@]+"${WORKER_IDS[@]}"}
     COMPOSE_FILES+=(-f "$PACKS_FILE")
 else
     rm -f "$PACKS_FILE"
@@ -708,7 +671,7 @@ if [ -n "$HOST_VENV" ]; then
     host_venv_key "${COMPOSE_PROJECT_NAME}-server" "$BASE_IMAGE" "$UV_EXTRAS" || exit 1
     ensure_host_venv "$HOST_VENV_ROOT" "${COMPOSE_PROJECT_NAME}-server" \
         || { echo "ERROR: the host venv failed; the running stack is left as it is." >&2; exit 1; }
-    write_host_venv_override "$HOST_VENV_FILE" "$HOST_VENV_ROOT" server ${OWN_IMAGE_SERVICES[@]+"${OWN_IMAGE_SERVICES[@]}"}
+    write_host_venv_override "$HOST_VENV_FILE" "$HOST_VENV_ROOT" server ${WORKER_IDS[@]+"${WORKER_IDS[@]}"}
     COMPOSE_FILES+=(-f "$HOST_VENV_FILE")
 else
     rm -f "$HOST_VENV_FILE"
@@ -793,20 +756,18 @@ if ! wait_for_healthy 120 3; then
     exit 1
 fi
 
-# The services: the ones started before the server are up already (it waited
-# for them); the ones after start once it is healthy. Give them a moment, then
-# say whether each is running as many times as it should, and show the log of
-# any that is not.
-if [ ${#SERVICES[@]} -gt 0 ]; then
+# The workers start once the server is healthy. Give them a moment, then say
+# whether each is running, and show the log of any that is not. A dependency
+# the deploy runs is checked the same way.
+if [ $(( ${#WORKER_IDS[@]} + ${#COMPOSE_DEPS[@]} )) -gt 0 ]; then
     sleep 5
     PROC_FAILED=0
-    for _p in "${SERVICES[@]}"; do
-        _want_var="SERVICE_${_p//-/_}_REPLICAS"
+    for _p in ${WORKER_IDS[@]+"${WORKER_IDS[@]}"} ${COMPOSE_DEPS[@]+"${COMPOSE_DEPS[@]}"}; do
         _up="$(docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" ps --status running -q "$_p" | wc -l)"
-        if [ "$_up" -eq "${!_want_var}" ]; then
-            echo "==> Service $_p: $_up of ${!_want_var} running"
+        if [ "$_up" -eq 1 ]; then
+            echo "==> $_p: running"
         else
-            echo "ERROR: service $_p: $_up of ${!_want_var} running"
+            echo "ERROR: $_p is not running"
             docker compose -p "$COMPOSE_PROJECT_NAME" "${COMPOSE_FILES[@]}" logs --tail=20 "$_p"
             PROC_FAILED=1
         fi
