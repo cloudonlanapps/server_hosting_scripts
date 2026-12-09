@@ -14,12 +14,13 @@
 # a second product nobody would notice.
 #
 # Usage:
-#   setup-conf.sh --defaults FILE --dir DIR [--upgrade] [--yes]
+#   setup-conf.sh --defaults FILE --dir DIR [--upgrade]
 #
 #   --defaults FILE  the product defaults file (required)
 #   --dir DIR        the deployment directory (required)
 #   --upgrade        reconfigure now regardless of version
-#   --yes            take every default; ask nothing (scripted installs)
+#   Without a terminal it takes every default, asks nothing and deploys
+#   nothing (scripted installs).
 #
 # Modes, chosen by comparing the conf's stamped version against the server's:
 #
@@ -42,7 +43,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULTS_FILE=""
 DIR=""
 FORCE_UPGRADE=0
-ASSUME_YES=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -51,7 +51,7 @@ while [ $# -gt 0 ]; do
         --dir)        shift; DIR="${1:-}" ;;
         --dir=*)      DIR="${1#*=}" ;;
         --upgrade)    FORCE_UPGRADE=1 ;;
-        --yes|-y)     ASSUME_YES=1 ;;
+        --yes|-y)     echo "ERROR: --yes is removed. Without a terminal the setup takes every default and deploys nothing." >&2; exit 2 ;;
         -h|--help)    sed -n '3,40p' "$0"; exit 0 ;;
         *) echo "ERROR: unknown option: $1" >&2; exit 2 ;;
     esac
@@ -640,7 +640,7 @@ tty_ok() { { true >/dev/tty; } 2>/dev/null; }
 
 ask() {  # ask VAR "Prompt" — the current value of VAR is the default
     local var="$1" prompt="$2" def="${!1:-}"
-    if [ "$ASSUME_YES" != 1 ] && tty_ok; then
+    if tty_ok; then
         printf '%s [%s]: ' "$prompt" "$def" > /dev/tty
         local ans=""; read -r ans < /dev/tty || true
         printf -v "$var" '%s' "${ans:-$def}"
@@ -701,9 +701,9 @@ vminor() { printf '%s' "$1" | cut -d. -f1-2; }
 # Before any question, so a wrong config is caught before its questions are
 # answered. The name is the server repo's PRODUCT_NAME on main, the default
 # branch of every server repo; no environment is chosen yet, so the first token
-# any environment names is used. Under --yes nothing is asked and nothing is
-# fetched.
-if [ "$ASSUME_YES" != 1 ] && tty_ok; then
+# any environment names is used. Without a terminal nothing is asked and
+# nothing is fetched.
+if tty_ok; then
     _tok=""
     _tok="$GIT_TOKEN"
     echo "==> Reading the product's name from $PRODUCT_GIT_URL (main)"
@@ -746,7 +746,7 @@ resolve_answers() {
         SELECTED_ENVS="$DEFAULT_ENVS"
     fi
     local _typed=0
-    if [ "$ask_them" = 1 ] && [ "$ASSUME_YES" != 1 ] && { true >/dev/tty; } 2>/dev/null; then
+    if [ "$ask_them" = 1 ] && tty_ok; then
         local _choices _default _answer
         _choices="$(env_labels "${KNOWN_ENVS[*]}")"; _choices="${_choices// / | }"
         _default="$(env_labels "$SELECTED_ENVS")"
@@ -761,7 +761,7 @@ resolve_answers() {
 
     # A typed answer is matched against the long names only. A value that was
     # not typed — carried over from an existing conf, or the fresh-install
-    # default under --yes — is already an internal name and is checked as one.
+    # default without a terminal — is already an internal name and is checked as one.
     CHOSEN=()
     local k _valid
     for e in $SELECTED_ENVS; do
@@ -787,7 +787,7 @@ resolve_answers() {
         pv="${e}_PORT"
         OLD_PORT[$e]="${!pv:-}"
         [ -n "${!pv:-}" ] || printf -v "$pv" '%s' "$(pc "env.$e" port)"
-        [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"   # ask() honours ASSUME_YES
+        [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"   # ask() takes the default without a terminal
     done
     return 0
 }
@@ -1056,7 +1056,7 @@ for e in "${CHOSEN[@]}"; do
         "$([ -n "$_sites" ] && printf ' sites=%s' "$_sites")"
 done
 echo
-if [ "$ASSUME_YES" != 1 ] && tty_ok; then
+if tty_ok; then
     printf 'Write this configuration? [Y/n]: ' > /dev/tty
     read -r go < /dev/tty || true
     case "${go:-Y}" in [nN]*) echo "Aborted."; exit 1 ;; esac
@@ -1107,11 +1107,11 @@ cat <<EOF
 EOF
 
 # Offer to deploy. Configuring writes files; deploying builds an image and
-# starts containers, so it is asked per environment and never assumed. Under
-# --yes nothing is deployed: a scripted run should not start a server as a side
+# starts containers, so it is asked per environment and never assumed. Without
+# a terminal nothing is deployed: a scripted run should not start a server as a side
 # effect of being configured.
 DEPLOYED=()
-if [ "$ASSUME_YES" != 1 ] && tty_ok; then
+if tty_ok; then
     echo > /dev/tty
     for e in "${CHOSEN[@]}"; do
         printf 'Deploy %s now? [Y/n]: ' "${ENV_LABEL[$e]:-$e}" > /dev/tty
