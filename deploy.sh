@@ -25,6 +25,9 @@ source "./lib_host_venv.sh"
 #
 # Modes:
 #   --dev               Development mode (all CORS, port exposed externally)
+#   --bind local|all    The server's port on 127.0.0.1 only (a domain, behind
+#                       nginx) or on every interface. Default: all with --dev,
+#                       local without.
 #   (default)           Server mode: localhost-only binding, requires --allowed-websites
 #
 # Options:
@@ -63,6 +66,8 @@ show_usage() {
     echo ""
     echo "Modes:"
     echo "  --dev               Development mode (all CORS, port exposed externally)"
+    echo "  --bind local|all    Server port on 127.0.0.1 only, or on every interface"
+    echo "                      (default: all with --dev, local without)"
     echo "  (default)           Server mode: localhost-only binding, requires --allowed-websites"
     echo ""
     echo "Options:"
@@ -143,6 +148,7 @@ GITHUB_TOKEN="${DEPLOY_GITHUB_TOKEN:-}"
 GIVEN_DATABASE_URL="${DEPLOY_DATABASE_URL:-}"
 RESET_DB=false
 DEV_MODE=false
+SERVER_BIND=""
 GIT_BRANCH=""
 CUSTOM_DATA_DIR=""
 CUSTOM_PORT=""
@@ -288,6 +294,15 @@ while [ $# -gt 0 ]; do
         --dev)
             DEV_MODE=true
             ;;
+        # local: 127.0.0.1 only (nginx serves the domain); all: every
+        # interface. Default: all with --dev, local without (#80).
+        --bind)
+            shift
+            SERVER_BIND="$1"
+            ;;
+        --bind=*)
+            SERVER_BIND="${1#*=}"
+            ;;
         --git-branch)
             shift
             GIT_BRANCH="$1"
@@ -399,6 +414,11 @@ elif [ -z "$PROJECT_NAME" ] || [ -z "$GIT_URL" ] || [ -z "$BOOTSTRAP_PASSWORD" ]
     show_usage
     exit 1
 fi
+
+if [ -z "$SERVER_BIND" ]; then
+    if [ "$DEV_MODE" = true ]; then SERVER_BIND=all; else SERVER_BIND=local; fi
+fi
+case "$SERVER_BIND" in local|all) ;; *) echo "ERROR: --bind takes local or all, got '$SERVER_BIND'"; exit 1 ;; esac
 
 # Server mode requires --git-branch and --allowed-websites.
 if [ "$DEV_MODE" = false ]; then
@@ -561,6 +581,7 @@ PROJECT_NAME=$PROJECT_NAME
 PACKAGE_NAME=$PACKAGE_NAME
 GIT_URL=$GIT_URL
 DEV_MODE=$DEV_MODE
+SERVER_BIND=$SERVER_BIND
 GIT_BRANCH=$GIT_BRANCH
 PORT=$PORT
 DATA_DIR=$DATA_DIR
@@ -579,10 +600,10 @@ chmod 600 "$DEPLOY_CONFIG"
 
 echo "==> Setting up environment..."
 
-# Determine port binding
-if [ "$DEV_MODE" = true ]; then
+# Determine port binding (#80): by domain, not by mode.
+if [ "$SERVER_BIND" = all ]; then
     SERVER_PORT="${PORT}:8000"
-    echo "    Dev mode: Server exposed on port $PORT"
+    echo "    Server exposed on port $PORT, every interface"
 else
     SERVER_PORT="127.0.0.1:${PORT}:8000"
     echo "    Server bound to localhost:$PORT (use nginx to proxy)"
@@ -875,7 +896,7 @@ echo "Branch: $REPO_BRANCH | Port: $PORT"
 echo "Services:"
 docker compose -p "$COMPOSE_PROJECT_NAME" ps
 echo ""
-if [ "$DEV_MODE" = true ]; then
+if [ "$SERVER_BIND" = all ]; then
     echo "Server accessible at: http://localhost:$PORT"
     echo "Health check: curl http://localhost:$PORT/health"
 else

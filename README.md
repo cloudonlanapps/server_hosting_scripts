@@ -57,8 +57,16 @@ naming the key.
 
 The one thing it does fix is the set of environment **names**: `prod`, `beta`,
 `dev`. Those carry tooling semantics — `dev` is the only one that may track a
-commit rather than a branch, and the only one exposed beyond localhost — so a
-product picks values for them, never the set.
+commit rather than a branch — so a product picks values for them, never the
+set.
+
+**Where the server's port listens** depends on the domain, not on the
+environment (#80). With an `https` `server_base_url` (in `[server_env.<env>]`),
+nginx serves that domain, so the port is bound to 127.0.0.1 and the server is
+called only through nginx. Without one, the port itself is the address: it is
+published on every interface, and firewalls are the host's business. Ports
+Docker publishes are not filtered by ufw, so a domain is what keeps a port off
+the network.
 
 Two things are asked, because only two are decided per machine: which
 environments this host serves, and the port for each. Everything else is a
@@ -273,7 +281,7 @@ message broker), or the server's own image (a worker).
 - `port = 1883` — the port it listens on inside its container, published on a
   host port of each environment's own: `port.<name>` in every `[env.<env>]`,
   asked at setup beside the server's port. It listens on every interface,
-  in prod as in dev: nginx fronts the server's HTTP, and nothing fronts this.
+  in prod as in dev: nginx may front the server's HTTP, and nothing fronts this.
   Such a service runs once (one replica). In `[server_env]` values,
   `<port.<name>>` is that environment's host port, so the server can tell
   its callers where the service is.

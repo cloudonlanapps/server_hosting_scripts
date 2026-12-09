@@ -227,8 +227,12 @@ fi
 
 echo "==> Restarting: branch=$GIT_BRANCH, port=$PORT"
 
-# Determine port binding
-if [ "$DEV_MODE" = true ]; then
+# Determine port binding: as deploy.sh saved it (#80). A stack deployed
+# before --bind existed keeps the old rule: every interface in dev only.
+if [ -z "${SERVER_BIND:-}" ]; then
+    if [ "$DEV_MODE" = true ]; then SERVER_BIND=all; else SERVER_BIND=local; fi
+fi
+if [ "$SERVER_BIND" = all ]; then
     SERVER_PORT="${PORT}:8000"
 else
     SERVER_PORT="127.0.0.1:${PORT}:8000"

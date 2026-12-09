@@ -827,7 +827,9 @@ render_conf() {
         # host the server already declares as its base URL, so there is no
         # second setting to disagree with it. Only an https URL has one: a dev
         # environment reached by plain http on an IP gets no nginx at all.
-        _api_domain="$(api_domain_of "$(pc "env.$e" server_base_url '')")"
+        # Read from [server_env.<env>], where the configs keep it, or from
+        # [env.<env>], the older layout (#80).
+        _api_domain="$(api_domain_of "$(pc "server_env.$e" server_base_url "$(pc "env.$e" server_base_url '')")")"
         [ -n "$_api_domain" ] && echo "${e}_API_DOMAIN=\"$_api_domain\""
         if [ "$DATABASE_KIND" = postgres ]; then
             echo "${e}_BOOTSTRAP_PASSWORD_PASS=\"$(pass_of "$(pc "env.$e" bootstrap_password)")\""
