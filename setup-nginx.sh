@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Options:
 #   --domain DOMAIN     Full domain name for nginx server_name (required)
 #   --port PORT         Backend port to proxy to (required)
-#   --conf FILE         Host conf whose NGINX_* values override security.conf
+#   --conf FILE         Product config: the file its [product] nginx names overrides security.conf
 #   --force             Overwrite existing config (creates backup first)
 #   --dry-run           Print the rate-limit zones and the vhost; change nothing
 #
@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOMAIN=""
 PORT=""
 FORCE_MODE=false
-HOST_CONF=""
+PRODUCT_CONF=""
 DRY_RUN=false
 
 # Parse arguments
@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
             echo "Options:"
             echo "  --domain DOMAIN     Full domain name for nginx server_name (required)"
             echo "  --port PORT         Backend port to proxy to (required)"
-            echo "  --conf FILE         Host conf whose NGINX_* values override security.conf"
+            echo "  --conf FILE         Product config: the file its [product] nginx names overrides security.conf"
             echo "  --force             Overwrite existing config (creates backup first)"
             echo "  --dry-run           Print the rate-limit zones and the vhost; change nothing"
             echo ""
@@ -58,10 +58,10 @@ while [ $# -gt 0 ]; do
             ;;
         --conf)
             shift
-            HOST_CONF="$1"
+            PRODUCT_CONF="$1"
             ;;
         --conf=*)
-            HOST_CONF="${1#*=}"
+            PRODUCT_CONF="${1#*=}"
             ;;
         --force)
             FORCE_MODE=true
@@ -85,7 +85,7 @@ if [ -z "$DOMAIN" ] || [ -z "$PORT" ]; then
     echo "Options:"
     echo "  --domain DOMAIN     Full domain name for nginx server_name (required)"
     echo "  --port PORT         Backend port to proxy to (required)"
-    echo "  --conf FILE         Host conf whose NGINX_* values override security.conf"
+    echo "  --conf FILE         Product config: the file its [product] nginx names overrides security.conf"
     echo "  --force             Overwrite existing config (creates backup first)"
     echo "  --dry-run           Print the rate-limit zones and the vhost; change nothing"
     echo ""
@@ -123,16 +123,18 @@ NGINX_RATE_PUBLIC_WRITE="${NGINX_RATE_PUBLIC_WRITE:-3r/m}"
 NGINX_PUBLIC_WRITE_BURST="${NGINX_PUBLIC_WRITE_BURST:-5}"
 NGINX_HSTS_MAX_AGE="${NGINX_HSTS_MAX_AGE:-31536000}"
 
-# The host conf wins over security.conf: it is where a deployment says which
-# paths its app serves and how large its uploads are.
-if [ -n "$HOST_CONF" ]; then
-    if [ ! -f "$HOST_CONF" ]; then
-        echo "ERROR: --conf file not found: $HOST_CONF"
+# The product's nginx file wins over security.conf: it is where a product says
+# which paths its app serves and how large its uploads are.
+if [ -n "$PRODUCT_CONF" ]; then
+    if [ ! -f "$PRODUCT_CONF" ]; then
+        echo "ERROR: --conf file not found: $PRODUCT_CONF"
         exit 1
     fi
-    # shellcheck disable=SC1090
-    source "$HOST_CONF"
-    echo "==> Loaded overrides from $HOST_CONF"
+    # shellcheck source=lib_ini.sh
+    source "$SCRIPT_DIR/lib_ini.sh"
+    NGINX_FILE=""
+    load_nginx_conf "$PRODUCT_CONF" || exit 1
+    [ -n "$NGINX_FILE" ] && echo "==> Loaded overrides from $NGINX_FILE"
 fi
 
 # A location path goes into the vhost verbatim, so refuse anything that is not

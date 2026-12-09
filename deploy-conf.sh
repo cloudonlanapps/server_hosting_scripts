@@ -66,7 +66,7 @@ ARGS+=(--env "$ENV" --host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basena
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 # The server's port (#80): with a domain nginx serves it, so it is bound to
 # 127.0.0.1. Without one, the port itself is the address, on every interface.
-if [ -n "$API_DOMAIN" ]; then ARGS+=(--bind local); else ARGS+=(--bind all); fi
+ARGS+=(--bind "${BIND:?$CONF_FILE has no ${ENV}_BIND: re-run the setup}")
 ARGS+=(--git-branch "$GIT_BRANCH" --port "$PORT")
 [ -n "$ALLOWED_WEBSITES" ] && ARGS+=(--allowed-websites "$ALLOWED_WEBSITES")
 [ -n "$STACK_NAME" ] && ARGS+=(--stack-name "$STACK_NAME")

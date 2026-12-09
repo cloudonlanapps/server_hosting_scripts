@@ -154,35 +154,8 @@ declare -A PC          # "section.key" -> value
 declare -A PC_KEYS     # "section"     -> space-separated keys, in file order
 PC_SECTIONS=()         # every section, in file order, keys or not
 
-parse_product_conf() {
-    local file="$1" section="" line key value _t
-    while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        # Leading whitespace is not meaningful, and a value may legitimately
-        # start with '#' — a colour, for one — so a line is only a comment when
-        # the FIRST non-blank character is '#' or ';'.
-        _t="${line#"${line%%[![:space:]]*}"}"
-        case "$_t" in
-            ''|'#'*|';'*) continue ;;
-            '['*']')
-                section="${_t#[}"; section="${section%]}"
-                case " ${PC_SECTIONS[*]} " in *" $section "*) ;; *) PC_SECTIONS+=("$section") ;; esac
-                continue ;;
-        esac
-        line="$_t"
-        [ -n "$section" ] || { echo "ERROR: $file: '$line' appears before any [section]" >&2; exit 1; }
-        case "$line" in
-            *=*) ;;
-            *) echo "ERROR: $file: no '=' in line: $line" >&2; exit 1 ;;
-        esac
-        key="${line%%=*}"; value="${line#*=}"
-        # trim surrounding whitespace from both halves
-        key="${key#"${key%%[![:space:]]*}"}"; key="${key%"${key##*[![:space:]]}"}"
-        value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
-        PC["$section.$key"]="$value"
-        PC_KEYS["$section"]="${PC_KEYS["$section"]:-}${PC_KEYS["$section"]:+ }$key"
-    done < "$file"
-}
+# shellcheck source=lib_ini.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib_ini.sh"
 
 # env_ref <env> — what that environment deploys. dev says `ref`, the rest `branch`.
 env_ref() {
@@ -241,6 +214,10 @@ for _s in "${PC_SECTIONS[@]}"; do
             "[product], dep.<name>.url or dep.<name>.compose in [env.<env>])." ;;
     esac
 done
+case " ${PC_SECTIONS[*]} " in *" nginx "*)
+    die "[nginx] is no longer read from the product config. Put it in a file of its own," \
+        "holding [nginx] only, and name that file in [product]: nginx = ./nginx.conf" ;;
+esac
 for _s in "${PC_SECTIONS[@]}"; do
     case "$_s" in email_service|email_service.*)
         die "[$_s] is no longer read. Its keys are the app's settings: move them to" \
@@ -257,7 +234,7 @@ esac
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|server_env) return 0 ;;
+        product|tooling|server_env) return 0 ;;
         worker.*) [ -n "${1#worker.}" ] && return 0 ;;
         worker_env.*) [ -n "${1#worker_env.}" ] && return 0 ;;
         env.*|server_env.*)
@@ -279,7 +256,7 @@ done
 for _s in "${PC_SECTIONS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [env.<env>]" >&2
+        echo "       Known: [product] [tooling] [server_env] [server_env.<env>] [env.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
         echo "              [worker.<name>] [worker_env.<name>] [worker_env.<name>.<env>]" >&2
         exit 1; }
@@ -287,7 +264,7 @@ done
 
 # [product] holds what the product is, and nothing for the app: a setting for
 # the app goes in [server_env], which is passed to it.
-PRODUCT_KEYS=" company_id project git_url git_token db_type uv_extras "
+PRODUCT_KEYS=" company_id project git_url git_token db_type uv_extras nginx "
 for _k in ${PC_KEYS[product]:-}; do
     case "$PRODUCT_KEYS" in *" $_k "*) continue ;; esac
     case "$_k" in mount.*|dep.*) continue ;; esac
@@ -296,17 +273,6 @@ for _k in ${PC_KEYS[product]:-}; do
                   "product's name is the PRODUCT_NAME file in the server repo." ;;
     esac
     die "[product] $_k is not a product setting. A setting for the app goes in [server_env]."
-done
-
-# [nginx] is for nginx alone: each key becomes NGINX_<KEY> in the host conf,
-# where setup-nginx.sh and audit-security.sh read it over security.conf. None
-# of it reaches the server.
-NGINX_KEYS=" auth_path api_path rate_api api_burst public_write_path rate_public_write public_write_burst "
-for k in ${PC_KEYS[nginx]:-}; do
-    case "$NGINX_KEYS" in
-        *" $k "*) ;;
-        *) echo "ERROR: $DEFAULTS_FILE: [nginx] $k is not a known nginx setting (${NGINX_KEYS# })" >&2; exit 1 ;;
-    esac
 done
 
 # conf_safe <where> <value> — a value written into the conf between double
@@ -624,6 +590,14 @@ for _s in "${PC_SECTIONS[@]}"; do
     done
 done
 
+# [product] nginx: the nginx scripts' file, checked here so a mistake shows
+# at setup and not under sudo. The deploy does not read it.
+if [ -n "${PC[product.nginx]+x}" ]; then
+    _nf="$(nginx_file_of "$DEFAULTS_FILE")" || exit 1
+    [ -n "$_nf" ] || die "[product] nginx is empty"
+    nginx_settings "$_nf" >/dev/null || exit 1
+fi
+
 CONF="$DIR/$PRODUCT_CONF_NAME"
 
 # ── Prompting ───────────────────────────────────────────────────────────────
@@ -834,9 +808,6 @@ render_conf() {
             echo "DEP_$(var_of "$_n")_ENV=\"$(env_name "${PC[product.dep.$_n.env]}")\""
         done
     fi
-    for k in ${PC_KEYS[nginx]:-}; do
-        echo "NGINX_$(env_name "$k")=\"${PC[nginx.$k]}\""
-    done
     echo
     echo "# Only the environments this host serves. An environment absent here"
     echo "# cannot be deployed from this machine, which is the point."
@@ -848,11 +819,10 @@ render_conf() {
         echo "${e}_PORT=\"${!pv}\""
         [ -n "$_sites" ] && echo "${e}_ALLOWED_WEBSITES=\"$_sites\""
         [ "$(pc "env.$e" use_host_venv false)" = true ] && echo "${e}_USE_HOST_VENV=\"true\""
-        # The API's own public name (#80): [env.<env>] domain, for nginx and
-        # its certificate, and the deploy binds the port to 127.0.0.1 for it.
-        # No domain: no nginx, and the port listens on every interface.
-        _api_domain="$(pc "env.$e" domain '')"
-        [ -n "$_api_domain" ] && echo "${e}_API_DOMAIN=\"$_api_domain\""
+        # Where the port listens (#80): with a domain, nginx serves it and
+        # the port is on 127.0.0.1 only. Without, on every interface. The
+        # domain itself is read by the nginx scripts, from the product config.
+        if [ -n "$(pc "env.$e" domain '')" ]; then echo "${e}_BIND=\"local\""; else echo "${e}_BIND=\"all\""; fi
         # The database: its kind, and its URL or the pass entry holding it.
         echo "${e}_DATABASE_KIND=\"${DB_KIND[$e]}\""
         case "${DB_URL[$e]}" in
@@ -1066,9 +1036,8 @@ fi
 for e in "${CHOSEN[@]}"; do
     pv="${e}_PORT"; old="${OLD_PORT[$e]:-}"
     if [ -n "$old" ] && [ "$old" != "${!pv}" ]; then
-        _sites="$(pc "env.$e" websites '')"
-        if [ -n "$_sites" ] && [ "$_sites" != none ] && [ "$_sites" != '*' ]; then
-            domain="${_sites%%,*}"
+        domain="$(pc "env.$e" domain '')"
+        if [ -n "$domain" ]; then
             echo
             echo "!! ${e}_PORT changed $old -> ${!pv}. The nginx vhost for $domain"
             echo "   still proxies to $old. Re-run the installer's --install-ngx step"

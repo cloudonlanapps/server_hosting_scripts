@@ -4,7 +4,7 @@
 
 # load_host_conf <conf file> <env>
 #   Sources the conf and sets, for <env>: GIT_BRANCH, PORT, ALLOWED_WEBSITES,
-#   API_DOMAIN, USE_HOST_VENV, DATABASE_KIND, UV_EXTRAS and STACK_NAME.
+#   BIND, USE_HOST_VENV, DATABASE_KIND, UV_EXTRAS and STACK_NAME.
 #   Refuses a conf of another format: it was written by an older setup-conf.sh
 #   and is rewritten by running the setup again.
 load_host_conf() {
@@ -33,7 +33,7 @@ load_host_conf() {
     v="${env}_GIT_BRANCH";       GIT_BRANCH="${!v:-}"
     v="${env}_PORT";             PORT="${!v:-}"
     v="${env}_ALLOWED_WEBSITES"; ALLOWED_WEBSITES="${!v:-}"
-    v="${env}_API_DOMAIN";       API_DOMAIN="${!v:-}"
+    v="${env}_BIND";             BIND="${!v:-}"
     v="${env}_USE_HOST_VENV";    USE_HOST_VENV="${!v:-false}"
     v="${env}_DATABASE_KIND";    DATABASE_KIND="${!v:-}"
     v="${env}_UV_EXTRAS";        UV_EXTRAS="${!v:-}"
