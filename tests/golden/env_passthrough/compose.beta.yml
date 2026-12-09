@@ -44,6 +44,7 @@ services:
         condition: service_healthy
         required: true
     environment:
+      API_DOCS_ENABLED: "true"
       CORS_ALLOWED_ORIGINS: https://beta.example.org
       DATA_DIR: /data
       ENVIRONMENT: production

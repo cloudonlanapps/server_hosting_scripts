@@ -241,6 +241,12 @@ for _s in "${PC_SECTIONS[@]}"; do
             "[product], dep.<name>.url or dep.<name>.compose in [env.<env>])." ;;
     esac
 done
+for _s in "${PC_SECTIONS[@]}"; do
+    case "$_s" in email_service|email_service.*)
+        die "[$_s] is no longer read. Its keys are the app's settings: move them to" \
+            "[server_env${_s#email_service}]." ;;
+    esac
+done
 case " ${PC_SECTIONS[*]} " in *" mounts "*)
     die "[mounts] is no longer read. Each mount is mount.<label> = <host path>:<container path>[:ro]" \
         "in [product], and the same label in [env.<env>] replaces it for that environment." ;;
@@ -251,10 +257,10 @@ esac
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|email_service|server_env) return 0 ;;
+        product|tooling|nginx|server_env) return 0 ;;
         worker.*) [ -n "${1#worker.}" ] && return 0 ;;
         worker_env.*) [ -n "${1#worker_env.}" ] && return 0 ;;
-        env.*|email_service.*|server_env.*)
+        env.*|server_env.*)
             local e
             for e in "${KNOWN_ENVS[@]}"; do [ "${1#*.}" = "$e" ] && return 0; done
             return 1 ;;
@@ -273,7 +279,7 @@ done
 for _s in "${PC_SECTIONS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "       Known: [product] [tooling] [nginx] [env.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
         echo "              [worker.<name>] [worker_env.<name>] [worker_env.<name>.<env>]" >&2
         exit 1; }
@@ -598,6 +604,26 @@ done
 case "${GIT_TOKEN:-@x}" in @?*) ;; *) die "[product] git_token must be a pass entry (@<entry>)" ;; esac
 
 
+# [server_env] and [worker_env]: the app's settings, passed as they are. A
+# key is the variable's name in lowercase. A key the deploy sets itself is
+# refused, so a setting cannot quietly replace it.
+RESERVED_ENV=" project_name environment data_dir upload_dir static_dir cors_allowed_origins database_url bootstrap_password postgres_password postgres_db postgres_user worker_id server_url "
+for _n in ${DEP_NAMES[@]+"${DEP_NAMES[@]}"}; do
+    _v="${PC[product.dep.$_n.env]}"; RESERVED_ENV="$RESERVED_ENV${_v,,} "
+done
+for _s in "${PC_SECTIONS[@]}"; do
+    case "$_s" in server_env|server_env.*|worker_env.*) ;; *) continue ;; esac
+    for _k in ${PC_KEYS[$_s]:-}; do
+        [[ "$_k" =~ ^[a-z_][a-z0-9_]*$ ]] \
+            || die "[$_s] $_k: a key is an environment variable's name, in lowercase letters, digits and _"
+        case "$RESERVED_ENV" in *" $_k "*)
+            die "[$_s] $_k is set by the deploy itself (docs/user_manual.conf, \"What the app is" \
+                "given\"), so it cannot be a setting." ;;
+        esac
+        conf_safe "[$_s] $_k" "${PC[$_s.$_k]}"
+    done
+done
+
 CONF="$DIR/$PRODUCT_CONF_NAME"
 
 # ── Prompting ───────────────────────────────────────────────────────────────
@@ -859,13 +885,7 @@ render_conf() {
     echo "# mounted as a secret file; the rest are literals passed as environment"
     echo "# variables."
     echo "_COMMON_ENV=("
-    for sect in email_service; do
-        for k in ${PC_KEYS[$sect]:-}; do
-            echo "    \"$(env_name "$k")=$(printf '%s' "${PC[$sect.$k]}")\""
-        done
-    done
-    # [server_env] is passthrough and nothing else, so every key in it goes to
-    # the server, even one named like a setting the installer reads elsewhere.
+    # [server_env], for every environment. An empty value is not passed.
     for k in ${PC_KEYS[server_env]:-}; do
         echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$k]}")\""
     done
@@ -873,13 +893,8 @@ render_conf() {
     echo
     for e in "${CHOSEN[@]}"; do
         echo "${e}_EXTRA_ENV=(\"\${_COMMON_ENV[@]}\""
-        # Everything declared for this environment: its own URLs, its own
-        # encryption key, its own email delivery.
-        for sect in "email_service.$e"; do
-            for k in ${PC_KEYS[$sect]:-}; do
-                echo "    \"$(env_name "$k")=${PC[$sect.$k]}\""
-            done
-        done
+        # This environment's own: a key here replaces [server_env]'s, and an
+        # empty value takes it away.
         for k in ${PC_KEYS[server_env.$e]:-}; do
             echo "    \"$(env_name "$k")=$(container_value "${PC[server_env.$e.$k]}")\""
         done
