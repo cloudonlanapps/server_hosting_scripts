@@ -257,7 +257,7 @@ _hv="${ENV}_USE_HOST_VENV"
 # containers are reached by name.
 [ -n "${SERVER_NETWORK:-}" ] && ARGS+=(--shared-network "server_hosting")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
-# The server's port (#80): with a domain (an https server_base_url) nginx
+# The server's port (#80): with a domain ([env.<env>] domain) nginx
 # serves it, so it is bound to 127.0.0.1. Without one, the port itself is the
 # address, on every interface. The same in every environment.
 _dom="${ENV}_API_DOMAIN"

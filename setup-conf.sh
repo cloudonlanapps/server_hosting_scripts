@@ -224,17 +224,6 @@ pc() {
     exit 1
 }
 
-# api_domain_of <url> — the host of an https URL, or nothing.
-api_domain_of() {
-    case "$1" in
-        https://*) ;;
-        *) return 0 ;;
-    esac
-    local h="${1#https://}"
-    h="${h%%/*}"; h="${h%%:*}"
-    printf '%s' "$h"
-}
-
 parse_product_conf "$DEFAULTS_FILE"
 
 # A section this file does not know is an error, not something to skip: a typo
@@ -548,21 +537,11 @@ for e in "${KNOWN_ENVS[@]}"; do
         ,\*,) ;;
         *\**) echo "ERROR: $DEFAULTS_FILE: [env.$e] websites = * must stand alone, got '${PC[env.$e.websites]}'" >&2; exit 1 ;;
     esac
-    # domain (#80): a bare host name. An https server_base_url the app is
-    # given must name the same host, so nginx and the app agree.
+    # domain (#80): a bare host name. [server_env] is the app's and is not
+    # compared with it.
     _dom="$(pc "env.$e" domain '')"
     if [ -n "$_dom" ] && ! [[ "$_dom" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] domain must be a bare host name (no https://, port or path), got '$_dom'" >&2; exit 1
-    fi
-    _url="$(pc "server_env.$e" server_base_url "$(pc "env.$e" server_base_url '')")"
-    _url_host="$(api_domain_of "$_url")"
-    if [ -n "$_url_host" ] && [ "$_url_host" != "$_dom" ]; then
-        if [ -z "$_dom" ]; then
-            echo "ERROR: $DEFAULTS_FILE: [env.$e] has no domain, but server_base_url is $_url: add domain = $_url_host to [env.$e]" >&2
-        else
-            echo "ERROR: $DEFAULTS_FILE: [env.$e] domain = $_dom, but server_base_url is $_url: they must name the same host" >&2
-        fi
-        exit 1
     fi
     # use_host_venv: keep this environment's venv on the host (#71).
     case "$(pc "env.$e" use_host_venv false)" in true|false) ;; *)

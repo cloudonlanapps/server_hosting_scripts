@@ -113,8 +113,8 @@ warning for it. Do not use it in a real deployment.
 
 `domain = api.example.com` in `[env.<env>]` is the API's own public name: the
 nginx script serves it, and the deploy binds the port to 127.0.0.1 for it. It
-is a bare host name. If the app is also given an `https` `server_base_url`,
-that URL must name the same host, or setup refuses the config.
+is a bare host name. The deploy does not compare it with the app's own
+settings in `[server_env]`.
 
 **3. Add whatever the server needs in its environment**, as
 `<env>_EXTRA_ENV` entries. A value starting with `@` is read from `pass`;
