@@ -49,7 +49,8 @@ source "./lib_host_venv.sh"
 #                       leaks the branch name into paths. Set it to name a stack
 #                       after its environment instead, e.g. p52_product_ihm_beta.
 #   --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)
-#   --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode)
+#   --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode);
+#                             "none" for no CORS, "*" for any origin (testing only)
 
 show_usage() {
     echo "Usage: ./deploy.sh --project NAME --git-url URL --bootstrap-password PASS --postgres-password PASS [options]"
@@ -79,7 +80,8 @@ show_usage() {
     echo "  --server-container-name NAME  Name the server container explicitly"
     echo "  --container-names PATTERN     Name the services' containers: %s is the service"
     echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)"
-    echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode)"
+    echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode);"
+    echo "                            \"none\" for no CORS, \"*\" for any origin (testing only)"
     echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
     echo "  --database KIND     postgres (default: a database container beside the server),"
     echo "                      sqlite (a file in a mounted directory) or external (a"
@@ -511,7 +513,12 @@ else
     # prebuilt image), or "none" (a service only other services call), gives
     # no origin, not "https://".
     CORS_ALLOWED_ORIGINS=""
-    [ -n "$ALLOWED_WEBSITES" ] && [ "$ALLOWED_WEBSITES" != none ] && CORS_ALLOWED_ORIGINS=$(echo "$ALLOWED_WEBSITES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed 's|^|https://|' | tr '\n' ',' | sed 's/,$//')
+    if [ "$ALLOWED_WEBSITES" = '*' ]; then
+        # websites = * (#77): any origin, for testing without a domain.
+        CORS_ALLOWED_ORIGINS="*"
+        echo "==> WARNING: websites = *: any website may call this API (CORS *)."
+    fi
+    [ "$ALLOWED_WEBSITES" != '*' ] && [ -n "$ALLOWED_WEBSITES" ] && [ "$ALLOWED_WEBSITES" != none ] && CORS_ALLOWED_ORIGINS=$(echo "$ALLOWED_WEBSITES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed 's|^|https://|' | tr '\n' ',' | sed 's/,$//')
 fi
 
 # Apply custom overrides
