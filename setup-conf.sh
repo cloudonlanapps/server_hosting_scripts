@@ -279,6 +279,18 @@ done
 
 # [product] holds what the product is, and nothing for the app: a setting for
 # the app goes in [server_env], which is passed to it.
+# [tooling] is read by deploy_server.sh, before this tooling is fetched.
+for _k in ${PC_KEYS[tooling]:-}; do
+    case "$_k" in
+        url|ref) ;;
+        git_token) case "${PC[tooling.git_token]}" in @?*) ;; *)
+            die "[tooling] git_token must be a pass entry, @<path>" ;; esac ;;
+        *) die "[tooling] $_k is not a tooling setting (url, ref, git_token)" ;;
+    esac
+done
+[ -n "${PC[tooling.url]:-}" ] || die "[tooling] url is required"
+[ -n "${PC[tooling.ref]:-}" ] || die "[tooling] ref is required"
+
 PRODUCT_KEYS=" company_id project git_url git_token db_type uv_extras nginx "
 for _k in ${PC_KEYS[product]:-}; do
     case "$PRODUCT_KEYS" in *" $_k "*) continue ;; esac
