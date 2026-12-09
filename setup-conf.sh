@@ -139,8 +139,9 @@ DEFAULT_ENVS="dev"
 #                       waits for it) or after it
 #   [mounts]            host directories mounted into the server and its
 #                       processes: <label> = <host path>:<container path>[:ro]
-#   [image]             the template: template = <Dockerfile beside this
-#                       file>, apt = packages added on top
+#
+# The server's system tools are not here: they are the server repo's
+# sys_tools.lock, installed on base0 by the image build.
 #
 # A leading @ means "read from pass" — which the deploy tooling already treats
 # as the signal to mount the value as a secret file rather than an environment
@@ -230,7 +231,7 @@ parse_product_conf "$DEFAULTS_FILE"
 # setting under it without a word, and the server would start on its defaults.
 known_section() {
     case "$1" in
-        product|tooling|nginx|email_service|server_env|server|image|mounts) return 0 ;;
+        product|tooling|nginx|email_service|server_env|server|mounts) return 0 ;;
         service.*)
             # A service name is a compose service name and part of a shell
             # variable name in the conf: lowercase, digits and '-'.
@@ -243,10 +244,19 @@ known_section() {
     esac
     return 1
 }
+# [image] chose the template and added apt packages. A server's system tools
+# are now its repo's sys_tools.lock (#71), on one base0 for every product.
+for _s in "${PC_SECTIONS[@]}"; do
+    [ "$_s" = image ] || continue
+    echo "ERROR: $DEFAULTS_FILE: [image] is no longer read. Remove it: a server's" >&2
+    echo "       system tools are the server repo's sys_tools.lock (sys_tools = apt" >&2
+    echo "       packages, appimage.<command> = <https URL> sha256:<hex>)." >&2
+    exit 1
+done
 for _s in "${PC_SECTIONS[@]}"; do
     known_section "$_s" || {
         echo "ERROR: $DEFAULTS_FILE: unknown section [$_s]" >&2
-        echo "       Known: [product] [tooling] [nginx] [server] [image] [mounts] [env.<env>] [email_service] [email_service.<env>]" >&2
+        echo "       Known: [product] [tooling] [nginx] [server] [mounts] [env.<env>] [email_service] [email_service.<env>]" >&2
         echo "              [server_env] [server_env.<env>], where <env> is one of: ${KNOWN_ENVS[*]}" >&2
         echo "              [service.<name>], <name> in lowercase, digits and '-', not server or db" >&2
         exit 1; }
@@ -480,23 +490,6 @@ done
 # uv extras, comma-separated as native_deploy takes them.
 SERVER_EXTRAS="$(pc server extras '')"; SERVER_EXTRAS="${SERVER_EXTRAS// /}"
 case "$SERVER_EXTRAS" in *[!a-z0-9,_-]*) echo "ERROR: $DEFAULTS_FILE: [server] extras must be comma-separated names, got '$SERVER_EXTRAS'" >&2; exit 1 ;; esac
-
-# [image]: the template the deploy image is built FROM. A product template is a
-# Dockerfile kept beside the product config; its path is written absolute.
-IMAGE_KEYS=" template apt "
-for k in ${PC_KEYS[image]:-}; do
-    case "$IMAGE_KEYS" in
-        *" $k "*) ;;
-        *) echo "ERROR: $DEFAULTS_FILE: [image] $k is not a known setting (${IMAGE_KEYS# })" >&2; exit 1 ;;
-    esac
-done
-IMAGE_TEMPLATE="$(pc image template '')"
-if [ -n "$IMAGE_TEMPLATE" ]; then
-    case "$IMAGE_TEMPLATE" in /*) ;; *) IMAGE_TEMPLATE="$(cd "$(dirname "$DEFAULTS_FILE")" && pwd)/$IMAGE_TEMPLATE" ;; esac
-    [ -f "$IMAGE_TEMPLATE" ] || { echo "ERROR: $DEFAULTS_FILE: [image] template: no such file: $IMAGE_TEMPLATE" >&2; exit 1; }
-fi
-IMAGE_APT="$(pc image apt '')"
-case "$IMAGE_APT" in *[!a-z0-9.+:\ -]*) echo "ERROR: $DEFAULTS_FILE: [image] apt must be package names, got '$IMAGE_APT'" >&2; exit 1 ;; esac
 
 PRODUCT_PROJECT="$(pc product project)"
 PRODUCT_GIT_URL="$(pc product git_url)"
@@ -760,8 +753,6 @@ render_conf() {
     # Only when it is not the default, so a postgres product's conf is unchanged.
     [ "$DATABASE_KIND" != postgres ] && echo "DATABASE_KIND=\"$DATABASE_KIND\""
     [ -n "$SERVER_EXTRAS" ] && echo "SERVER_EXTRAS=\"$SERVER_EXTRAS\""
-    [ -n "$IMAGE_TEMPLATE" ] && echo "IMAGE_TEMPLATE=\"$IMAGE_TEMPLATE\""
-    [ -n "$IMAGE_APT" ] && echo "IMAGE_APT=\"$IMAGE_APT\""
     [ -n "$SERVER_APP" ] && echo "SERVER_APP=\"$(container_value "$SERVER_APP")\""
     [ -n "$SERVER_MIGRATE" ] && echo "SERVER_MIGRATE=\"$(container_value "$SERVER_MIGRATE")\""
     [ -n "$SERVER_BOOTSTRAP" ] && echo "SERVER_BOOTSTRAP=\"$(container_value "$SERVER_BOOTSTRAP")\""

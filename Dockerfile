@@ -1,18 +1,21 @@
 # syntax=docker/dockerfile:1
 #
-# The deploy's image: this host's template (Dockerfile.base or the product's
-# own, built by refresh-base.sh) plus the server's code. Only what changes
-# between deploys is here: the source, its dependencies and the entrypoint.
+# The deploy's image: base0 (Dockerfile.base, built by refresh-base.sh), the
+# server's system tools (its repo's sys_tools.lock) and the server's code.
 #
-# deploy.sh passes BASE_IMAGE, the template's tag, and builds the template
-# first if this host does not have it.
+# deploy.sh passes BASE_IMAGE, base0's tag, and builds base0 first if this
+# host does not have it.
 #
-# Built in layers that change at different rates, so a deploy rebuilds only
-# what moved:
-#   the source at one commit       rebuilt when the commit changes
-#   the dependencies (uv.lock)     rebuilt when pyproject.toml or uv.lock change
-#   the project itself             rebuilt when the commit changes
-# A redeploy of the same commit is a cache hit throughout.
+# Built in steps that change at different rates, so a deploy rebuilds only
+# what moved. Each step copies only the files it needs from the checkout, so
+# Docker reuses it while they are unchanged:
+#   base0
+#   sys_tools.lock                 rebuilt when sys_tools.lock changes
+#   pyproject.toml + uv.lock       rebuilt when either changes
+#   the code and the project       rebuilt when the commit changes
+#   the certifi fix, entrypoint
+# uv.lock changes more often than sys_tools, so the uv step comes after the
+# apt step. A redeploy of the same commit is a cache hit throughout.
 ARG BASE_IMAGE
 
 # ── The source, at one commit ───────────────────────────────────────────────
@@ -79,8 +82,23 @@ RUN --mount=type=secret,id=gh_token \
     # Remove git static folder - will be mounted from host
     && rm -rf /app/static
 
+# The repo's sys_tools.lock, alone, for the next stage to copy: an empty file
+# when the repo has none, which installs nothing.
+RUN mkdir -p /build \
+    && if [ -f /app/sys_tools.lock ]; then \
+        cp /app/sys_tools.lock /build/sys_tools.lock; \
+    else \
+        : > /build/sys_tools.lock; \
+    fi
+
 # ── The image ───────────────────────────────────────────────────────────────
 FROM ${BASE_IMAGE}
+
+# The server's system tools: apt packages and AppImages, as its repo's
+# sys_tools.lock names them.
+COPY install-sys-tools.sh /usr/local/bin/install-sys-tools.sh
+COPY --from=src /build/sys_tools.lock /tmp/sys_tools.lock
+RUN install-sys-tools.sh /tmp/sys_tools.lock && rm /tmp/sys_tools.lock
 
 WORKDIR /app
 

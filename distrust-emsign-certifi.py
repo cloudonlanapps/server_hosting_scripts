@@ -15,7 +15,7 @@ try:
     import certifi
 except ModuleNotFoundError:
     # A server that does not use certifi checks TLS against the system store,
-    # which the template already purged. Nothing to patch.
+    # which base0 already purged. Nothing to patch.
     print("certifi is not installed; nothing to patch")
     sys.exit(0)
 

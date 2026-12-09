@@ -94,6 +94,13 @@ if [ "$BOOTSTRAP_CMD" != none ] && [ -z "$BOOTSTRAP_PASSWORD" ]; then
 fi
 
 if [ "$DATABASE_KIND" = postgres ]; then
+    # base0 has no postgresql-client: a postgres server names it in its repo's
+    # sys_tools.lock.
+    if ! command -v pg_isready >/dev/null || ! command -v psql >/dev/null; then
+        echo "ERROR: this image has no pg_isready or psql. Add postgresql-client to"
+        echo "       sys_tools in the server repo's sys_tools.lock."
+        exit 1
+    fi
     echo "==> Waiting for PostgreSQL to be ready..."
 
     # Wait for PostgreSQL to accept connections

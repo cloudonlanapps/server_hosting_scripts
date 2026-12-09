@@ -50,8 +50,8 @@ deploy env="": _require-conf
 restart env="": _require-conf
     @if [ -z "{{env}}" ]; then just --list; else "$SCRIPTS/restart-conf.sh" "$CONF" "{{env}}"; fi
 
-# Rebuild this host's template image from scratch, taking every security update.
-# Run before a release. Extra arguments go to refresh-base.sh (--mirror URL ...).
+# Rebuild this host's base0 image from scratch, taking every security update.
+# Extra arguments go to refresh-base.sh (--mirror URL ...).
 refresh-base *args:
     @"$SCRIPTS/refresh-base.sh" {{args}}
 

@@ -5,7 +5,7 @@ services:
       args:
         REPO_BRANCH: ${REPO_BRANCH:-}
         GIT_URL: ${GIT_URL}
-        # This host's template (refresh-base.sh). Set by deploy.sh; the other
+        # This host's base0 (refresh-base.sh). Set by deploy.sh; the other
         # scripts never build, so it may be unset for them.
         BASE_IMAGE: ${BASE_IMAGE:-}
         # The commit being deployed, resolved by deploy.sh: the build's cache

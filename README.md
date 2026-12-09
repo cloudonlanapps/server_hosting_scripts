@@ -196,7 +196,7 @@ Missing ones are listed by name on the first deploy.
 ## Optional sections of a product config
 
 A product config with none of these deploys exactly as before: one server,
-PostgreSQL beside it, the shared template image. `tests/render_check.sh` holds
+PostgreSQL beside it, the shared base0 image. `tests/render_check.sh` holds
 that line. Each section adds one capability, and any section the installer does
 not know stops the install by name.
 
@@ -351,18 +351,9 @@ shared directory (`/shared`), `<server_url>` the server as the services reach
 it (`http://server:8000`), and in `[server_env]` values `<port.<service>>` the
 host port of a service that publishes one, in each environment.
 
-**`[image]`** — the template the deploy image is built `FROM`.
-
-- `template = server.Dockerfile` — a Dockerfile beside the product config, used
-  instead of `Dockerfile.base`: another distribution, a system Python, an ML
-  stack. It must provide `git`, `curl`, `ca-certificates` and `uv`, and may set
-  `UV_PYTHON` and the like in `ENV`; the build context is empty.
-- `apt = pkg pkg` — packages added on top of the template as a layer of its own.
-
-Each recipe gets its own tag, `server_hosting_base:<hash of what it adds>`, so
-products that share one share the image; the default recipe's tag is still the
-hash of `Dockerfile.base`. `just refresh-base` rebuilds the default template;
-a product's is rebuilt on the deploy that offers it.
+**System tools** are not in the product config. They belong to the server's
+code, so they are in the server repo, in `sys_tools.lock` at its root (see
+*The image* below). `[image]` is refused.
 
 ## Commands once deployed
 
@@ -371,42 +362,69 @@ Run `just` from the deployment directory. `<env>` is any name in `ENVS`.
 ```bash
 just --list                # every recipe
 just deploy <env>          # rebuild the image and restart the stack
-just refresh-base          # rebuild this host's template image, taking security updates
+just refresh-base          # rebuild this host's base0 image, taking security updates
 just restart <env>         # restart using the saved config
 just stop <env>            # stop the stack
 just reset <env>           # DESTRUCTIVE: empty the database, clear uploads and static
 just backup-pass           # back up the pass store and its GPG key material
 ```
 
-### The template image
+### The image
 
-A deploy's image is two parts. The **template** (`Dockerfile.base`) is the
-system layer: Debian packages, ImageMagick, pip and uv. It holds no secret and
-no checkout, and it is built once per host and kept. The **app image**
-(`Dockerfile`) starts from it and adds the server's code; a deploy rebuilds only
-this.
+A deploy's image is built in this order:
 
-The template is tagged `server_hosting_base:<hash of Dockerfile.base>`, so
-every product on a host at the same tooling version shares one, and a tooling
-version that changes `Dockerfile.base` gets its own.
+```
+base0 → sys_tools + appimage.* → pyproject.toml + uv.lock → uv sync → code → certifi fix → entrypoint
+```
 
-A deploy builds the template when the host has none for its `Dockerfile.base`.
-Otherwise it shows when the template was built and asks whether to rebuild it
-from scratch, taking security updates (default no). A kept template takes no
-updates, so answer yes on the first deploy to each host after a release is cut.
-Without a terminal the deploy reuses it. Either way this happens before the
-stack is stopped. `just refresh-base` rebuilds it without deploying.
+**base0** (`Dockerfile.base`) is `ubuntu:24.04` with the system Python (3.12),
+git, curl, ca-certificates and uv, and no emSign root. It is the same for every
+product and server, holds no secret and no checkout, and is built once per host
+and kept. Every venv uses its Python (`UV_PYTHON=/usr/bin/python3`), so a server
+must allow Python 3.12.
 
-When the default Debian mirror is slow from a host, pick another for that build,
-on the command line or with `DEBIAN_MIRROR` / `DEBIAN_SECURITY_MIRROR` set for a
+**The server's system tools** come from `sys_tools.lock` at the root of the
+server repo, in the product config's syntax:
+
+```ini
+sys_tools = ffmpeg poppler-utils postgresql-client
+appimage.magick = https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-23/ImageMagick-7.1.2-23-gcc-x86_64.AppImage sha256:394276441870822786a8bb0ef8ec56db744567d2662ba5c1e1404e2ad969a28b
+```
+
+- `sys_tools`: Ubuntu packages.
+- `appimage.<command>`: an AppImage, checked against its SHA-256, extracted to
+  `/opt/<command>` (Docker has no FUSE) and linked as `/usr/local/bin/<command>`.
+
+A repo without the file gets base0 only. A postgres server names
+`postgresql-client` there: the entrypoint needs `pg_isready` and `psql`. Each
+server checks its own tools when it starts, and does not serve `/health` if a
+check fails, so the deploy fails.
+
+Each step copies only the files it needs from the checkout (`sys_tools.lock`,
+then `pyproject.toml` and `uv.lock`, then the source), so Docker reuses a step
+while its inputs are unchanged. A `uv.lock` change reruns only the uv step and
+what follows it.
+
+base0 is tagged `server_hosting_base:<hash of Dockerfile.base>`, so every
+product on a host at the same tooling version shares one, and a tooling version
+that changes `Dockerfile.base` gets its own.
+
+A deploy builds base0 when the host has none for its `Dockerfile.base`.
+Otherwise it shows when base0 was built and asks whether to rebuild it from
+scratch, taking security updates (default no). Without a terminal the deploy
+reuses it. Either way this happens before the stack is stopped.
+`just refresh-base` rebuilds it without deploying.
+
+When the default Ubuntu mirror is slow from a host, pick another for that build,
+on the command line or with `UBUNTU_MIRROR` / `UBUNTU_SECURITY_MIRROR` set for a
 deploy:
 
 ```bash
-just refresh-base --mirror http://mirror.sg.gs/debian \
-                  --security-mirror http://mirror.sg.gs/debian-security
+just refresh-base --mirror http://in.archive.ubuntu.com/ubuntu/
 ```
 
-What went into a template: `docker run --rm <tag> cat /etc/server_hosting_base.txt`.
+What went into base0: `docker run --rm <tag> cat /etc/server_hosting_base.txt`.
+What a server's image added: `/etc/server_hosting_sys_tools.lock`.
 
 ### Python packages
 

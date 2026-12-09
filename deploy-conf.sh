@@ -51,6 +51,16 @@ fi
 # shellcheck disable=SC1090
 source "$CONF_FILE"
 
+# A conf written before #71 may still name a template or apt packages, which
+# no deploy reads now. Building without them would drop the server's tools
+# without a word, so stop and say how to rewrite the conf.
+if [ -n "${IMAGE_TEMPLATE:-}${IMAGE_APT:-}" ]; then
+    echo "ERROR: $CONF_FILE names IMAGE_TEMPLATE or IMAGE_APT, which are no longer read."
+    echo "       Remove [image] from the product config and move its packages to the"
+    echo "       server repo's sys_tools.lock, then re-run setup-conf.sh."
+    exit 1
+fi
+
 # Validate conf
 for var in PROJECT GIT_URL; do
     if [ -z "${!var}" ]; then
@@ -234,8 +244,6 @@ ARGS=(
 [ "$DATABASE_KIND" != postgres ] && ARGS+=(--database "$DATABASE_KIND")
 ARGS+=(--host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
 [ -n "${SERVER_EXTRAS:-}" ] && ARGS+=(--extras "$SERVER_EXTRAS")
-[ -n "${IMAGE_TEMPLATE:-}" ] && ARGS+=(--template "$IMAGE_TEMPLATE")
-[ -n "${IMAGE_APT:-}" ] && ARGS+=(--apt "$IMAGE_APT")
 # The directory every deployment on this host shares, as native_deploy has one
 # per machine: a deployment publishes a file there, under a path of its own,
 # for the others to read.

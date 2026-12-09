@@ -1,85 +1,55 @@
 # syntax=docker/dockerfile:1
 #
-# The server's system layer, built once per host and kept: the template every
-# deploy's image starts FROM (see Dockerfile). Nothing here changes between
-# deploys, so a deploy no longer reinstalls it.
+# base0: the one image every deploy's image starts FROM (see Dockerfile). It is
+# the same for every product and every server: Ubuntu, the system Python, git,
+# curl, ca-certificates and uv. What a server needs beyond that is in its own
+# repo, in sys_tools.lock, and is installed by Dockerfile on top of this.
 #
-# It holds no secret and no checkout of any repo: it is the same for every
-# product, and anything that is not stays in Dockerfile.
+# It holds no secret and no checkout of any repo.
 #
 # Built by refresh-base.sh, never by hand: it tags the image with the hash of
-# this file, which is the tag Dockerfile is given. Run it before a release to
-# take security updates.
-FROM python:3.12-slim
+# this file, which is the tag Dockerfile is given. Rebuild it for security
+# updates only.
+FROM ubuntu:24.04
 
-# Optional Debian mirrors for this build only, e.g. http://mirror.sg.gs/debian
-# when deb.debian.org is slow from this host. apt checks Debian's signatures
-# whatever the mirror, so a mirror cannot alter a package. The image is left
-# pointing at deb.debian.org.
-ARG DEBIAN_MIRROR=
-ARG DEBIAN_SECURITY_MIRROR=
+# Optional Ubuntu mirrors for this build only, e.g. http://in.archive.ubuntu.com/ubuntu/
+# when archive.ubuntu.com is slow from this host. apt checks Ubuntu's
+# signatures whatever the mirror, so a mirror cannot alter a package. The image
+# is left pointing at Ubuntu's own servers.
+ARG UBUNTU_MIRROR=
+ARG UBUNTU_SECURITY_MIRROR=
 
-# Install dependencies:
-# - curl: for healthcheck
-# - git: for cloning from GitHub
-# - postgresql-client: for pg_isready in entrypoint
-# - ffmpeg, poppler-utils: image/video/PDF conversion pipeline used by uploads
-# - wget, ca-certificates: fetching the ImageMagick v7 portable binary below
-#
-# `apt-get upgrade` takes the security fixes Debian has released since the
-# python image was published.
 ENV DEBIAN_FRONTEND=noninteractive
 ENV DEBCONF_NONINTERACTIVE_SEEN=true
+
+# - python3: the system Python (3.12), which every venv is made with
+# - git: for cloning the server's repo
+# - curl: for the health check
+# - ca-certificates: for TLS
 #
-# The build context is empty unless refresh-base.sh was given --imagemagick
-# FILE: then it holds that file as magick.AppImage, used in place of the
-# download below and checked against the same SHA-256.
-RUN --mount=type=bind,source=.,target=/ctx \
-    SOURCES=/etc/apt/sources.list.d/debian.sources \
-    && cp "$SOURCES" /tmp/debian.sources.orig \
-    && if [ -n "$DEBIAN_MIRROR" ]; then \
-        sed -i "s|http://deb.debian.org/debian\$|${DEBIAN_MIRROR}|" "$SOURCES"; \
+# `apt-get upgrade` takes the security fixes Ubuntu has released since the
+# ubuntu image was published.
+RUN SOURCES=/etc/apt/sources.list.d/ubuntu.sources \
+    && cp "$SOURCES" /tmp/ubuntu.sources.orig \
+    && if [ -n "$UBUNTU_MIRROR" ]; then \
+        sed -i "s|http://archive.ubuntu.com/ubuntu/\$|${UBUNTU_MIRROR}|" "$SOURCES"; \
     fi \
-    && if [ -n "$DEBIAN_SECURITY_MIRROR" ]; then \
-        sed -i "s|http://deb.debian.org/debian-security\$|${DEBIAN_SECURITY_MIRROR}|" "$SOURCES"; \
+    && if [ -n "$UBUNTU_SECURITY_MIRROR" ]; then \
+        sed -i "s|http://security.ubuntu.com/ubuntu/\$|${UBUNTU_SECURITY_MIRROR}|" "$SOURCES"; \
     fi \
     && grep '^URIs:' "$SOURCES" \
     && apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
-        curl \
+        python3 \
         git \
-        postgresql-client \
-        ffmpeg \
-        poppler-utils \
+        curl \
         ca-certificates \
-        wget \
-    && mv /tmp/debian.sources.orig "$SOURCES" \
-    && rm -rf /var/lib/apt/lists/* \
-    # ImageMagick v7 — Debian ships only v6 (no `magick` binary that the
-    # server's media_convert.sh requires). Pull a pinned release AppImage
-    # from GitHub (bytes are immutable per tag) and verify its SHA-256
-    # before installing. Bump IM_VERSION + IM_SHA256 together to upgrade.
-    && IM_VERSION=7.1.2-23 \
-    && IM_SHA256=394276441870822786a8bb0ef8ec56db744567d2662ba5c1e1404e2ad969a28b \
-    && if [ -f /ctx/magick.AppImage ]; then \
-        echo "ImageMagick: the file given to refresh-base.sh"; \
-        cp /ctx/magick.AppImage /tmp/magick.AppImage; \
-    else \
-        wget -O /tmp/magick.AppImage \
-            "https://github.com/ImageMagick/ImageMagick/releases/download/${IM_VERSION}/ImageMagick-${IM_VERSION}-gcc-x86_64.AppImage"; \
-    fi \
-    && echo "${IM_SHA256}  /tmp/magick.AppImage" | sha256sum -c - \
-    && chmod +x /tmp/magick.AppImage \
-    # Docker has no FUSE, so extract the AppImage instead of executing it.
-    && (cd /opt && /tmp/magick.AppImage --appimage-extract >/dev/null) \
-    && mv /opt/squashfs-root /opt/imagemagick \
-    && ln -s /opt/imagemagick/AppRun /usr/local/bin/magick \
-    && rm /tmp/magick.AppImage \
-    && magick -version | head -1
+    && mv /tmp/ubuntu.sources.orig "$SOURCES" \
+    && rm -rf /var/lib/apt/lists/*
 
 # Distrust every emSign root (eMudhra CA incident, October 2026), as the
-# hosts do. Debian's ca-certificates still ships some of them, so mark each
+# hosts do. Ubuntu's ca-certificates still ships some of them, so mark each
 # one with "!" in ca-certificates.conf and rebuild /etc/ssl/certs. The build
 # fails if any is left.
 RUN sed -i 's|^\(mozilla/emSign_.*\)$|!\1|' /etc/ca-certificates.conf \
@@ -89,59 +59,22 @@ RUN sed -i 's|^\(mozilla/emSign_.*\)$|!\1|' /etc/ca-certificates.conf \
     fi \
     && echo "no emSign roots in /etc/ssl/certs"
 
-# The base image's pip lags behind security fixes; 26.2.2 is the oldest
-# release with the emSign fix.
-ARG PIP_MIN=26.2.2
-RUN pip install --no-cache-dir --root-user-action=ignore --upgrade "pip>=${PIP_MIN}" \
-    && PIP_VERSION="$(pip --version | cut -d' ' -f2)" \
-    && if [ "$(printf '%s\n' "$PIP_MIN" "$PIP_VERSION" | sort -V | head -1)" != "$PIP_MIN" ]; then \
-        echo "ERROR: pip $PIP_VERSION is older than $PIP_MIN"; exit 1; \
-    fi \
-    && echo "pip $PIP_VERSION"
-
-# Build-time smoke test of the upload-conversion pipeline. The tools we
-# just installed (magick / ffmpeg) are themselves used to synthesize tiny
-# sample inputs, then we run them through the same conversions the
-# server's media_convert.sh performs on real uploads. Any failure breaks
-# the build, so a broken image can never be deployed.
-#
-# Verified paths:
-#   image  → magick resize + WebP encode
-#   video  → ffmpeg H.264 encode + libwebp_anim encoder present
-RUN set -e \
-    && mkdir -p /tmp/media_check \
-    && cd /tmp/media_check \
-    # Image path.
-    && magick -size 100x100 xc:red sample.png \
-    && magick sample.png -resize 100x100 -quality 90 sample.webp \
-    && test -s sample.webp \
-    # Video path.
-    && ffmpeg -hide_banner -loglevel error -y \
-        -f lavfi -i color=c=blue:s=320x240:d=2 \
-        -c:v libx264 sample.mp4 \
-    && test -s sample.mp4 \
-    && ffmpeg -hide_banner -encoders 2>/dev/null \
-        | grep -q "libwebp_anim" \
-    # pdftoppm is the only PDF tool we use; sanity-check it loads.
-    && pdftoppm -v >/dev/null 2>&1 \
-    && rm -rf /tmp/media_check \
-    && echo "media-conversion smoke test passed"
-
 # Install uv. Pinned to a release: ":latest" resolves to whatever copy the
 # build host already holds, even with --no-cache, so it can go stale.
 # Bump this to upgrade uv.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /usr/local/bin/uv
-RUN uv --version
+# Every venv uses the system Python. uv never downloads one of its own, so a
+# server that does not allow Python 3.12 fails the build with uv's message.
+ENV UV_PYTHON=/usr/bin/python3 UV_PYTHON_DOWNLOADS=never
+RUN uv --version && python3 --version
 
-# What went into this template, read by refresh-base.sh and kept in the image
-# so a running container can say what it was built on.
+# What went into base0, read by refresh-base.sh and kept in the image so a
+# running container can say what it was built on.
 RUN { \
         echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
-        echo "debian: $(cat /etc/debian_version)"; \
-        echo "python: $(python --version 2>&1)"; \
-        echo "pip: $(pip --version | cut -d' ' -f2)"; \
+        echo "ubuntu: $(. /etc/os-release && echo "$VERSION")"; \
+        echo "python: $(python3 --version 2>&1)"; \
         echo "uv: $(uv --version)"; \
-        echo "imagemagick: $(magick -version | head -1)"; \
         echo "packages:"; \
         dpkg-query -W -f='  ${Package} ${Version}\n'; \
     } > /etc/server_hosting_base.txt
