@@ -531,6 +531,12 @@ for e in "${KNOWN_ENVS[@]}"; do
     if [ "$DATABASE_KIND" != postgres ] && [ -n "${PC[env.$e.postgres_password]+x}" ]; then
         echo "ERROR: $DEFAULTS_FILE: [env.$e] postgres_password, but database_url names the database ($DATABASE_KIND)" >&2; exit 1
     fi
+    # websites = *: any origin may call the API (#77), for testing on a LAN
+    # without a domain. Only alone: "*" in a list would read as a domain.
+    case ",$(pc "env.$e" websites '' | tr -d ' ')," in
+        ,\*,) ;;
+        *\**) echo "ERROR: $DEFAULTS_FILE: [env.$e] websites = * must stand alone, got '${PC[env.$e.websites]}'" >&2; exit 1 ;;
+    esac
     # use_host_venv: keep this environment's venv on the host (#71).
     case "$(pc "env.$e" use_host_venv false)" in true|false) ;; *)
         echo "ERROR: $DEFAULTS_FILE: [env.$e] use_host_venv must be true or false, got '${PC[env.$e.use_host_venv]}'" >&2; exit 1 ;;
@@ -1047,7 +1053,7 @@ for e in "${CHOSEN[@]}"; do
     pv="${e}_PORT"; old="${OLD_PORT[$e]:-}"
     if [ -n "$old" ] && [ "$old" != "${!pv}" ]; then
         _sites="$(pc "env.$e" websites '')"
-        if [ -n "$_sites" ] && [ "$_sites" != none ]; then
+        if [ -n "$_sites" ] && [ "$_sites" != none ] && [ "$_sites" != '*' ]; then
             domain="${_sites%%,*}"
             echo
             echo "!! ${e}_PORT changed $old -> ${!pv}. The nginx vhost for $domain"
