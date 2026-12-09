@@ -1,9 +1,9 @@
-name: jobs-beta_release
+name: cloudonlanapps_jobs_beta
 services:
   media:
     command:
       - jobs-worker
-    container_name: jobs-beta_release-media
+    container_name: cloudonlanapps_jobs_media_beta
     depends_on:
       server:
         condition: service_healthy
@@ -32,7 +32,7 @@ services:
       retries: 3
       start_period: 1m0s
       disable: true
-    image: jobs-beta_release-server
+    image: cloudonlanapps_jobs_beta-server
     networks:
       default: null
     pull_policy: never
@@ -44,7 +44,7 @@ services:
         target: api_key
     volumes:
       - type: bind
-        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_beta
         target: /data
         bind:
           create_host_path: true
@@ -60,7 +60,7 @@ services:
         UV_OFFLINE: ""
       secrets:
         - source: gh_token
-    container_name: jobs-beta_release-server
+    container_name: cloudonlanapps_jobs_server_beta
     environment:
       CORS_ALLOWED_ORIGINS: https://beta-jobs.example.org
       DATA_DIR: /data
@@ -80,7 +80,7 @@ services:
       interval: 30s
       retries: 3
       start_period: 1m0s
-    image: jobs-beta_release-server
+    image: cloudonlanapps_jobs_beta-server
     networks:
       default: null
     ports:
@@ -96,7 +96,7 @@ services:
         target: api_key
     volumes:
       - type: bind
-        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_beta
         target: /data
         bind:
           create_host_path: true
@@ -104,7 +104,7 @@ services:
     command:
       - jobs-worker
       - --verbose
-    container_name: jobs-beta_release-worker-ocr-1
+    container_name: cloudonlanapps_jobs_worker-ocr-1_beta
     depends_on:
       server:
         condition: service_healthy
@@ -133,7 +133,7 @@ services:
       retries: 3
       start_period: 1m0s
       disable: true
-    image: jobs-beta_release-server
+    image: cloudonlanapps_jobs_beta-server
     networks:
       default: null
     pull_policy: never
@@ -145,7 +145,7 @@ services:
         target: api_key
     volumes:
       - type: bind
-        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_beta
         target: /data
         bind:
           create_host_path: true
@@ -153,7 +153,7 @@ services:
     command:
       - jobs-worker
       - --verbose
-    container_name: jobs-beta_release-worker-ocr-2
+    container_name: cloudonlanapps_jobs_worker-ocr-2_beta
     depends_on:
       server:
         condition: service_healthy
@@ -182,7 +182,7 @@ services:
       retries: 3
       start_period: 1m0s
       disable: true
-    image: jobs-beta_release-server
+    image: cloudonlanapps_jobs_beta-server
     networks:
       default: null
     pull_policy: never
@@ -194,23 +194,23 @@ services:
         target: api_key
     volumes:
       - type: bind
-        source: @WORK@/workers_deps/home/.local/share/server_jobs_beta_release
+        source: @WORK@/workers_deps/home/.local/share/cloudonlanapps_jobs_beta
         target: /data
         bind:
           create_host_path: true
 networks:
   default:
-    name: jobs-beta_release_default
+    name: cloudonlanapps_jobs_beta_default
 secrets:
   database_url:
-    name: jobs-beta_release_database_url
+    name: cloudonlanapps_jobs_beta_database_url
     environment: DATABASE_URL
   gh_token:
-    name: jobs-beta_release_gh_token
+    name: cloudonlanapps_jobs_beta_gh_token
     environment: GITHUB_TOKEN
   shs_sec_1:
-    name: jobs-beta_release_shs_sec_1
+    name: cloudonlanapps_jobs_beta_shs_sec_1
     environment: SHS_SEC_1
   shs_sec_2:
-    name: jobs-beta_release_shs_sec_2
+    name: cloudonlanapps_jobs_beta_shs_sec_2
     environment: SHS_SEC_2

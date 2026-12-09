@@ -140,24 +140,12 @@ if [ "${!_dbk:-}" != postgres ]; then
     echo "       Stop it (just stop <env>) and work on its data directory directly." >&2
     exit 1
 fi
-if [ "$ENV_ARG" = "dev" ]; then
-    COMPOSE_PROJECT_NAME="${PROJECT}-dev"
-    DATA_NAME="server_dev_${PROJECT}${GIT_BRANCH:+_$GIT_BRANCH}"
-else
-    COMPOSE_PROJECT_NAME="${PROJECT}-${GIT_BRANCH}"
-    DATA_NAME="server_${PROJECT}_${GIT_BRANCH}"
-fi
-# STACK_PREFIX (conf) names the stack after its environment rather than its
-# branch. Both schemes must resolve here, or restore would look for containers
-# that do not exist.
-if [ -n "${STACK_PREFIX:-}" ]; then
-    DATA_NAME="${STACK_PREFIX}_${PROJECT}_${ENV_ARG}"
-    PG="${STACK_PREFIX}_${PROJECT}_postgres_${ENV_ARG}"
-    SRV="${STACK_PREFIX}_${PROJECT}_server_${ENV_ARG}"
-else
-    PG="${COMPOSE_PROJECT_NAME}-postgres"
-    SRV="${COMPOSE_PROJECT_NAME}-server"
-fi
+# The names deploy-conf.sh gives: <company_id>_<project>_<env>.
+[ -n "${STACK_PREFIX:-}" ] || { echo "ERROR: $CONF_FILE has no STACK_PREFIX (company_id): it was written by an older setup. Re-run the setup." >&2; exit 1; }
+COMPOSE_PROJECT_NAME="${STACK_PREFIX}_${PROJECT}_${ENV_ARG}"
+DATA_NAME="$COMPOSE_PROJECT_NAME"
+PG="${STACK_PREFIX}_${PROJECT}_postgres_${ENV_ARG}"
+SRV="${STACK_PREFIX}_${PROJECT}_server_${ENV_ARG}"
 DATA_DIR="$HOME/.local/share/${DATA_NAME}"
 POSTGRES_DB="$PROJECT"
 POSTGRES_USER="$PROJECT"

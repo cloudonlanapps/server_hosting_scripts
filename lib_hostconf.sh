@@ -4,7 +4,7 @@
 
 # load_host_conf <conf file> <env>
 #   Sources the conf and sets, for <env>: GIT_BRANCH, PORT, ALLOWED_WEBSITES,
-#   BIND, USE_HOST_VENV, DATABASE_KIND, UV_EXTRAS and STACK_NAME.
+#   BIND, USE_HOST_VENV, DATABASE_KIND, UV_EXTRAS and STACK_NAME (<company_id>_<project>_<env>).
 #   Refuses a conf of another format: it was written by an older setup-conf.sh
 #   and is rewritten by running the setup again.
 load_host_conf() {
@@ -40,8 +40,10 @@ load_host_conf() {
     case "$DATABASE_KIND" in postgres|sqlite|external) ;; *)
         echo "ERROR: $conf: ${env}_DATABASE_KIND must be postgres, sqlite or external" >&2; return 1 ;;
     esac
-    STACK_NAME=""
-    [ -n "${STACK_PREFIX:-}" ] && STACK_NAME="${STACK_PREFIX}_${PROJECT}_${env}"
+    # <company_id>_<project>_<env>: the compose project, the containers'
+    # names and the folders.
+    [ -n "${STACK_PREFIX:-}" ] || { echo "ERROR: $conf has no STACK_PREFIX (company_id): it was written by an older setup. Re-run the setup." >&2; return 1; }
+    STACK_NAME="${STACK_PREFIX}_${PROJECT}_${env}"
     HOST_ENV="$env"
     return 0
 }

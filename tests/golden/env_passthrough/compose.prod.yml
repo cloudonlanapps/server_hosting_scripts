@@ -1,7 +1,7 @@
-name: passthrough-release
+name: cloudonlanapps_passthrough_prod
 services:
   db:
-    container_name: passthrough-release-postgres
+    container_name: cloudonlanapps_passthrough_postgres_prod
     environment:
       POSTGRES_DB: passthrough
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -22,7 +22,7 @@ services:
         target: /run/secrets/postgres_password
     volumes:
       - type: bind
-        source: @WORK@/env_passthrough/home/.local/share/server_passthrough_release/db
+        source: @WORK@/env_passthrough/home/.local/share/cloudonlanapps_passthrough_prod/db
         target: /var/lib/postgresql/data
         bind:
           create_host_path: true
@@ -38,7 +38,7 @@ services:
         UV_OFFLINE: ""
       secrets:
         - source: gh_token
-    container_name: passthrough-release-server
+    container_name: cloudonlanapps_passthrough_server_prod
     depends_on:
       db:
         condition: service_healthy
@@ -86,29 +86,29 @@ services:
         target: secret_key
     volumes:
       - type: bind
-        source: @WORK@/env_passthrough/home/.local/share/server_passthrough_release
+        source: @WORK@/env_passthrough/home/.local/share/cloudonlanapps_passthrough_prod
         target: /data
         bind:
           create_host_path: true
 networks:
   default:
-    name: passthrough-release_default
+    name: cloudonlanapps_passthrough_prod_default
 secrets:
   bootstrap_password:
-    name: passthrough-release_bootstrap_password
+    name: cloudonlanapps_passthrough_prod_bootstrap_password
     environment: BOOTSTRAP_PASSWORD
   database_url:
-    name: passthrough-release_database_url
+    name: cloudonlanapps_passthrough_prod_database_url
     environment: DATABASE_URL
   gh_token:
-    name: passthrough-release_gh_token
+    name: cloudonlanapps_passthrough_prod_gh_token
     environment: GITHUB_TOKEN
   postgres_password:
-    name: passthrough-release_postgres_password
+    name: cloudonlanapps_passthrough_prod_postgres_password
     environment: POSTGRES_PASSWORD
   shs_sec_1:
-    name: passthrough-release_shs_sec_1
+    name: cloudonlanapps_passthrough_prod_shs_sec_1
     environment: SHS_SEC_1
   shs_sec_2:
-    name: passthrough-release_shs_sec_2
+    name: cloudonlanapps_passthrough_prod_shs_sec_2
     environment: SHS_SEC_2

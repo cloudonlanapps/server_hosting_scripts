@@ -44,11 +44,12 @@ source "./lib_host_venv.sh"
 # root, so deploy-conf.sh passes them this way. A flag, when given, wins.
 # DEPLOY_DATABASE_URL is the database a sqlite or external stack is given
 # (--database), as the server sees it; a PostgreSQL container's is built here.
-#   --stack-name NAME   Names the docker stack, its containers and its data dir.
-#                       Default: <project>-<branch> (dev: <project>-dev), which
-#                       leaks the branch name into paths. Set it to name a stack
-#                       after its environment instead, e.g. p52_product_ihm_beta.
-#   --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)
+#   --stack-name NAME   Required. Names the compose project, the containers
+#                       (<NAME>_<service> unless --container-names) and the
+#                       folders: <company_id>_<project>_<env>, from deploy-conf.sh.
+#   --data-dir DIR      Custom data directory (default: ~/.local/share/<stack name>)
+#   --state-dir DIR     The tooling's own files: .deploy.env and the compose
+#                       files (default: ~/.local/share/server_hosting/<stack name>_state)
 #   --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode);
 #                             "none" for no CORS, "*" for any origin (testing only)
 
@@ -73,12 +74,13 @@ show_usage() {
     echo "  --port PORT         Host port (default: 8001)"
     echo "  --reset             Drop all tables before starting (fresh database)"
     echo "  --github-token TOK  GitHub token for cloning private repo"
-    echo "  --stack-name NAME   Names the stack, its containers and its data dir"
+    echo "  --stack-name NAME   Required: names the stack, its containers and its folders"
     echo "                      (default: <project>-<branch>)"
     echo "  --db-container-name NAME      Name the postgres container explicitly"
     echo "  --server-container-name NAME  Name the server container explicitly"
     echo "  --container-names PATTERN     Name the services' containers: %s is the service"
-    echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/server_<project>_<branch>)"
+    echo "  --data-dir DIR      Custom data directory (default: ~/.local/share/<stack name>)"
+    echo "  --state-dir DIR     The tooling's files (default: ~/.local/share/server_hosting/<stack name>_state)"
     echo "  --allowed-websites SITES  Domain(s) for CORS, comma-separated (required in server mode);"
     echo "                            \"none\" for no CORS, \"*\" for any origin (testing only)"
     echo "  --render-only       Print the compose config this deploy would bring up; change nothing"
@@ -91,9 +93,8 @@ show_usage() {
     echo ""
     echo "Naming convention (given --project myproduct --git-branch release):"
     echo "  DB name & user:      myproduct"
-    echo "  Data dir (server):   ~/.local/share/server_myproduct_release"
-    echo "  Data dir (dev):      ~/.local/share/server_dev_myproduct"
-    echo "  Data dir (dev+branch): ~/.local/share/server_dev_myproduct_feature"
+    echo "  Data dir:   ~/.local/share/<stack name>"
+    echo "  State dir:  ~/.local/share/server_hosting/<stack name>_state"
     echo "  Containers:          myproduct-release-server, myproduct-release-postgres, etc."
     echo ""
     echo "Examples:"
@@ -122,7 +123,7 @@ show_usage() {
     echo "    Fix:   sudo usermod -aG docker \$USER && newgrp docker"
     echo ""
     echo "Data is stored in ~/.local/share/ — no sudo required."
-    echo "Back up ~/.local/share/server_<project>_*/ to preserve all deployment data."
+    echo "Back up ~/.local/share/<stack name>/ to preserve a deployment's data."
 }
 
 PROJECT_NAME=""
@@ -140,6 +141,7 @@ DEV_MODE=false
 SERVER_BIND=""
 GIT_BRANCH=""
 CUSTOM_DATA_DIR=""
+CUSTOM_STATE_DIR=""
 CUSTOM_PORT=""
 ALLOWED_WEBSITES=""
 RENDER_ONLY=false
@@ -279,6 +281,13 @@ while [ $# -gt 0 ]; do
             shift
             CUSTOM_DATA_DIR="$1"
             ;;
+        --state-dir)
+            shift
+            CUSTOM_STATE_DIR="$1"
+            ;;
+        --state-dir=*)
+            CUSTOM_STATE_DIR="${1#*=}"
+            ;;
         --data-dir=*)
             CUSTOM_DATA_DIR="${1#*=}"
             ;;
@@ -386,43 +395,28 @@ if [ "$DATABASE_KIND" = postgres ] && [ ${#POSTGRES_PASSWORD} -lt 6 ]; then
     exit 1
 fi
 
-# Data directory base
+# The stack's name: <company_id>_<project>_<env>, from deploy-conf.sh. It
+# names the compose project, the containers and the folders. The names made
+# from the git branch are gone (#82).
+if [ -z "$STACK_NAME" ]; then
+    echo "ERROR: --stack-name is required (deploy-conf.sh gives <company_id>_<project>_<env>)"
+    exit 1
+fi
 DATA_BASE="${HOME}/.local/share"
-
-# Set environment-specific defaults
+DEFAULT_PORT=8001
+DEFAULT_DATA_DIR="${DATA_BASE}/${STACK_NAME}"
+DEFAULT_STATE_DIR="${DATA_BASE}/server_hosting/${STACK_NAME}_state"
+COMPOSE_PROJECT_NAME="$STACK_NAME"
+REPO_BRANCH="$GIT_BRANCH"
 if [ "$DEV_MODE" = true ]; then
-    DEFAULT_PORT=8001
-    if [ -n "$GIT_BRANCH" ]; then
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}_${GIT_BRANCH}"
-    else
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}"
-    fi
-    COMPOSE_PROJECT_NAME="${PROJECT_NAME}-dev"
     ENVIRONMENT="development"
-    REPO_BRANCH="$GIT_BRANCH"
     echo "==> Deploying to DEVELOPMENT mode (branch: ${GIT_BRANCH:-repo default})"
 else
-    DEFAULT_PORT=8001
-    DEFAULT_DATA_DIR="${DATA_BASE}/server_${PROJECT_NAME}_${GIT_BRANCH}"
-    COMPOSE_PROJECT_NAME="${PROJECT_NAME}-${GIT_BRANCH}"
     ENVIRONMENT="production"
-    REPO_BRANCH="$GIT_BRANCH"
     echo "==> Deploying branch: $GIT_BRANCH"
 fi
-
-# --stack-name overrides both the data directory and the compose project name.
-# The default derives them from the git branch, which is why deployments end up
-# at paths like server_myproduct_beta_release: the branch leaks into the name.
-# Naming the stack after its environment keeps the two independent.
-if [ -n "$STACK_NAME" ]; then
-    DEFAULT_DATA_DIR="${DATA_BASE}/${STACK_NAME}"
-    COMPOSE_PROJECT_NAME="$STACK_NAME"
-    DB_CONTAINER_NAME="${STACK_NAME}_postgres"
-    SERVER_CONTAINER_NAME="${STACK_NAME}_server"
-else
-    DB_CONTAINER_NAME="${COMPOSE_PROJECT_NAME}-postgres"
-    SERVER_CONTAINER_NAME="${COMPOSE_PROJECT_NAME}-server"
-fi
+DB_CONTAINER_NAME="${STACK_NAME}_postgres"
+SERVER_CONTAINER_NAME="${STACK_NAME}_server"
 # Explicit names win: the stack name cannot express where the component sits
 # relative to the environment, and the established convention puts it in the
 # middle — <prefix>_<project>_postgres_<env>, not <prefix>_<project>_<env>_postgres.
@@ -430,13 +424,7 @@ fi
 [ -n "$SERVER_CONTAINER_ARG" ] && SERVER_CONTAINER_NAME="$SERVER_CONTAINER_ARG"
 # The services' containers, named like the server's: %s is the service. A
 # container's name is how other deployments on the shared network reach it.
-if [ -n "$CONTAINER_NAMES_ARG" ]; then
-    CONTAINER_NAME_PATTERN="$CONTAINER_NAMES_ARG"
-elif [ -n "$STACK_NAME" ]; then
-    CONTAINER_NAME_PATTERN="${STACK_NAME}_%s"
-else
-    CONTAINER_NAME_PATTERN="${COMPOSE_PROJECT_NAME}-%s"
-fi
+CONTAINER_NAME_PATTERN="${CONTAINER_NAMES_ARG:-${STACK_NAME}_%s}"
 case "$CONTAINER_NAME_PATTERN" in
     *%s*%s*|*%[!s]*) echo "ERROR: --container-names takes one %s and no other %: $CONTAINER_NAME_PATTERN"; exit 1 ;;
     *%s*) ;;
@@ -463,6 +451,7 @@ fi
 # Apply custom overrides
 PORT="${CUSTOM_PORT:-$DEFAULT_PORT}"
 DATA_DIR="${CUSTOM_DATA_DIR:-$DEFAULT_DATA_DIR}"
+STATE_DIR="${CUSTOM_STATE_DIR:-$DEFAULT_STATE_DIR}"
 
 # Configuration derived from project name
 POSTGRES_DB="$PROJECT_NAME"
@@ -473,6 +462,7 @@ echo "    Git URL: $GIT_URL"
 echo "    Branch: ${REPO_BRANCH:-repo default}"
 echo "    Port: $PORT"
 echo "    Data directory: $DATA_DIR"
+echo "    State directory: $STATE_DIR"
 echo "    CORS origins: $CORS_ALLOWED_ORIGINS"
 echo "    Compose project: $COMPOSE_PROJECT_NAME"
 
@@ -480,9 +470,10 @@ echo "==> Creating data directories..."
 mkdir -p "$DATA_DIR/db"
 mkdir -p "$DATA_DIR/uploads"
 mkdir -p "$DATA_DIR/static"
+mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
 
 # Save deployment config (non-secret settings only)
-DEPLOY_CONFIG="$DATA_DIR/.deploy.env"
+DEPLOY_CONFIG="$STATE_DIR/.deploy.env"
 echo "==> Saving deployment config to $DEPLOY_CONFIG..."
 cat > "$DEPLOY_CONFIG" << EOF
 PROJECT_NAME=$PROJECT_NAME
@@ -492,6 +483,7 @@ SERVER_BIND=$SERVER_BIND
 GIT_BRANCH=$GIT_BRANCH
 PORT=$PORT
 DATA_DIR=$DATA_DIR
+STATE_DIR=$STATE_DIR
 COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME
 STACK_NAME=$STACK_NAME
 DB_CONTAINER_NAME=$DB_CONTAINER_NAME
@@ -503,6 +495,14 @@ ALLOWED_WEBSITES=$ALLOWED_WEBSITES
 DATABASE_KIND=$DATABASE_KIND
 EOF
 chmod 600 "$DEPLOY_CONFIG"
+# A deploy from before the state folder kept these in the data folder. They
+# are rewritten in the state folder now, so the old copies go.
+if [ "$RENDER_ONLY" != true ] && [ "$STATE_DIR" != "$DATA_DIR" ]; then
+    for _f in .deploy.env docker-compose.core.yml docker-compose.core.deps.yml \
+              docker-compose.override.yml docker-compose.packs.yml docker-compose.host_venv.yml; do
+        [ -e "$DATA_DIR/$_f" ] && rm -f "$DATA_DIR/$_f" && echo "    removed the old $DATA_DIR/$_f"
+    done
+fi
 
 echo "==> Setting up environment..."
 
@@ -561,11 +561,11 @@ if [ "$RENDER_ONLY" = false ]; then
 fi
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
 export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD UV_EXTRAS HOST_VENV
-CORE_FILE="$DATA_DIR/docker-compose.core.yml"
+CORE_FILE="$STATE_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 [ -n "$DEPS_FILE" ] && COMPOSE_FILES+=(-f "$DEPS_FILE")
-OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
+OVERRIDE_FILE="$STATE_DIR/docker-compose.override.yml"
 write_env_override "$OVERRIDE_FILE"
 [ -f "$OVERRIDE_FILE" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 
@@ -653,8 +653,9 @@ fi
 # has not got them, while the old stack still runs: a pack that fails leaves it
 # up. Then the server and the services on its image mount them read-only.
 read_packs "${COMPOSE_PROJECT_NAME}-server" || exit 1
-PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"
+PACKS_FILE="$STATE_DIR/docker-compose.packs.yml"
 if [ -n "$PACK_LINES" ]; then
+    move_with_link "$OLD_PACKS_DIR" "$PACKS_DIR" || exit 1
     echo "==> Shared packs: $(grep -c . <<< "$PACK_LINES") in $PACKS_DIR"
     ensure_packs "$BASE_IMAGE" || { echo "ERROR: a pack failed; the running stack is left as it is." >&2; exit 1; }
     write_packs_override "$PACKS_FILE" server ${WORKER_IDS[@]+"${WORKER_IDS[@]}"}
@@ -666,7 +667,7 @@ fi
 # use_host_venv: the venv this image needs, on the host, built now if it is not
 # there yet, still while the old stack runs. Then the server and the services
 # on its image mount it read-only.
-HOST_VENV_FILE="$DATA_DIR/docker-compose.host_venv.yml"
+HOST_VENV_FILE="$STATE_DIR/docker-compose.host_venv.yml"
 if [ -n "$HOST_VENV" ]; then
     host_venv_key "${COMPOSE_PROJECT_NAME}-server" "$BASE_IMAGE" "$UV_EXTRAS" || exit 1
     ensure_host_venv "$HOST_VENV_ROOT" "${COMPOSE_PROJECT_NAME}-server" \

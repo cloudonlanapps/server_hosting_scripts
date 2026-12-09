@@ -1,4 +1,4 @@
-name: recipe-beta_release
+name: cloudonlanapps_recipe_beta
 services:
   server:
     build:
@@ -13,7 +13,7 @@ services:
         UV_OFFLINE: ""
       secrets:
         - source: gh_token
-    container_name: recipe-beta_release-server
+    container_name: cloudonlanapps_recipe_server_beta
     environment:
       CORS_ALLOWED_ORIGINS: https://beta-recipe.example.org
       DATA_DIR: /data
@@ -44,17 +44,17 @@ services:
         target: /run/secrets/database_url
     volumes:
       - type: bind
-        source: @WORK@/uv_extras/home/.local/share/server_recipe_beta_release
+        source: @WORK@/uv_extras/home/.local/share/cloudonlanapps_recipe_beta
         target: /data
         bind:
           create_host_path: true
 networks:
   default:
-    name: recipe-beta_release_default
+    name: cloudonlanapps_recipe_beta_default
 secrets:
   database_url:
-    name: recipe-beta_release_database_url
+    name: cloudonlanapps_recipe_beta_database_url
     environment: DATABASE_URL
   gh_token:
-    name: recipe-beta_release_gh_token
+    name: cloudonlanapps_recipe_beta_gh_token
     environment: GITHUB_TOKEN

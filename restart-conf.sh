@@ -36,6 +36,6 @@ ARGS=(--project "$PROJECT")
 ARGS+=(--env "$ENV" --host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
-[ -n "$STACK_NAME" ] && ARGS+=(--stack-name "$STACK_NAME")
+ARGS+=(--stack-name "$STACK_NAME")
 
 exec "$SCRIPT_DIR/restart.sh" "${ARGS[@]}"

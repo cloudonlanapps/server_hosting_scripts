@@ -513,11 +513,11 @@ done
 
 PRODUCT_PROJECT="$(pc product project)"
 PRODUCT_GIT_URL="$(pc product git_url)"
-PRODUCT_STACK_PREFIX="$(pc product company_id '')"
+PRODUCT_STACK_PREFIX="$(pc product company_id cloudonlanapps)"
 # They name containers, folders and compose projects.
 [[ "$PRODUCT_PROJECT" =~ ^[a-z][a-z0-9_]*$ ]] \
     || die "[product] project must be lowercase letters, digits and _, starting with a letter: '$PRODUCT_PROJECT'"
-[ -z "${PC[product.company_id]+x}" ] || [[ "$PRODUCT_STACK_PREFIX" =~ ^[a-z][a-z0-9_]*$ ]] \
+[[ "$PRODUCT_STACK_PREFIX" =~ ^[a-z][a-z0-9_]*$ ]] \
     || die "[product] company_id must be lowercase letters, digits and _, starting with a letter: '$PRODUCT_STACK_PREFIX'"
 # The token that clones git_url, for every environment: they all clone the
 # same repo.
@@ -807,7 +807,7 @@ render_conf() {
     echo "PROJECT=\"$PRODUCT_PROJECT\""
     echo "GIT_URL=\"$PRODUCT_GIT_URL\""
 
-    [ -n "${PRODUCT_STACK_PREFIX:-}" ] && echo "STACK_PREFIX=\"$PRODUCT_STACK_PREFIX\""
+    echo "STACK_PREFIX=\"$PRODUCT_STACK_PREFIX\""
     # Only when it is not the default, so a postgres product's conf is unchanged.
     [ -n "$GIT_TOKEN" ] && echo "GIT_TOKEN_PASS=\"$(pass_of "$GIT_TOKEN")\""
     if [ ${#WORKER_KINDS[@]} -gt 0 ]; then

@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 # Usage: ./restart.sh --project NAME --bootstrap-password PASS --postgres-password PASS [options]
 #
-# Reads non-secret deployment config from $DATA_DIR/.deploy.env (saved by deploy.sh).
+# Reads non-secret deployment config from the state folder's .deploy.env (saved by deploy.sh).
 # Only secrets must be provided on the command line.
 #
 # Required:
@@ -145,23 +145,21 @@ if [ "$DEV_MODE" = false ] && [ -z "$GIT_BRANCH" ]; then
     exit 1
 fi
 
-# Determine data directory to find config file
-DATA_BASE="${HOME}/.local/share"
-if [ "$DEV_MODE" = true ]; then
-    if [ -n "$GIT_BRANCH" ]; then
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}_${GIT_BRANCH}"
-    else
-        DEFAULT_DATA_DIR="${DATA_BASE}/server_dev_${PROJECT_NAME}"
-    fi
-else
-    DEFAULT_DATA_DIR="${DATA_BASE}/server_${PROJECT_NAME}_${GIT_BRANCH}"
+# The deployment's saved settings: in its state folder, or, for a stack last
+# deployed before the state folder existed, in its data folder. The next
+# deploy moves them.
+if [ -z "$STACK_NAME" ]; then
+    echo "ERROR: --stack-name is required (restart-conf.sh gives <company_id>_<project>_<env>)"
+    exit 1
 fi
-# --stack-name names the data dir directly; see deploy.sh for why the default
-# derives it from the branch instead.
-[ -n "$STACK_NAME" ] && DEFAULT_DATA_DIR="${DATA_BASE}/${STACK_NAME}"
-
-# Load deployment config saved by deploy.sh
-DEPLOY_CONFIG="$DEFAULT_DATA_DIR/.deploy.env"
+DATA_BASE="${HOME}/.local/share"
+STATE_DIR="${DATA_BASE}/server_hosting/${STACK_NAME}_state"
+DEPLOY_CONFIG="$STATE_DIR/.deploy.env"
+if [ ! -f "$DEPLOY_CONFIG" ] && [ -f "${DATA_BASE}/${STACK_NAME}/.deploy.env" ]; then
+    STATE_DIR="${DATA_BASE}/${STACK_NAME}"
+    DEPLOY_CONFIG="$STATE_DIR/.deploy.env"
+    echo "==> No state folder yet: using the files a deploy left in $STATE_DIR"
+fi
 if [ ! -f "$DEPLOY_CONFIG" ]; then
     echo "ERROR: Deployment config not found: $DEPLOY_CONFIG"
     echo "Run deploy.sh first to create the initial deployment."
@@ -169,7 +167,9 @@ if [ ! -f "$DEPLOY_CONFIG" ]; then
 fi
 
 echo "==> Loading deployment config from $DEPLOY_CONFIG..."
+_state_dir="$STATE_DIR"
 source "$DEPLOY_CONFIG"
+STATE_DIR="$_state_dir"   # where the files are, whatever .deploy.env says
 
 # Stacks deployed before the database became a choice are postgres.
 DATABASE_KIND="${DATABASE_KIND:-postgres}"
@@ -222,12 +222,10 @@ export DATABASE_URL
 export DATA_DIR
 export SERVER_PORT
 export COMPOSE_PROJECT_NAME
-# Container names come from .deploy.env for stacks deployed with --stack-name;
-# older deployments predate those keys, so fall back to the compose default.
-DB_CONTAINER_NAME="${DB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME}-postgres}"
-SERVER_CONTAINER_NAME="${SERVER_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME}-server}"
-# Deployments from before services had container names of their own.
-CONTAINER_NAME_PATTERN="${CONTAINER_NAME_PATTERN:-${COMPOSE_PROJECT_NAME}-%s}"
+# Container names, from .deploy.env.
+DB_CONTAINER_NAME="${DB_CONTAINER_NAME:-${STACK_NAME}_postgres}"
+SERVER_CONTAINER_NAME="${SERVER_CONTAINER_NAME:-${STACK_NAME}_server}"
+CONTAINER_NAME_PATTERN="${CONTAINER_NAME_PATTERN:-${STACK_NAME}_%s}"
 export DB_CONTAINER_NAME SERVER_CONTAINER_NAME CONTAINER_NAME_PATTERN
 export CORS_ALLOWED_ORIGINS
 export ENVIRONMENT
@@ -242,16 +240,16 @@ SCRIPTS_DIR="$(pwd)"
 export SCRIPTS_DIR PROJECT_NAME
 HAVE_BOOTSTRAP_PASSWORD=false; [ -n "$BOOTSTRAP_PASSWORD" ] && HAVE_BOOTSTRAP_PASSWORD=true
 export DATABASE_KIND HAVE_BOOTSTRAP_PASSWORD
-CORE_FILE="$DATA_DIR/docker-compose.core.yml"
+CORE_FILE="$STATE_DIR/docker-compose.core.yml"
 write_core_override "$CORE_FILE"
 COMPOSE_FILES=(-f docker-compose.yml -f "$CORE_FILE")
 [ -n "$DEPS_FILE" ] && COMPOSE_FILES+=(-f "$DEPS_FILE")
-OVERRIDE_FILE="$DATA_DIR/docker-compose.override.yml"
+OVERRIDE_FILE="$STATE_DIR/docker-compose.override.yml"
 write_env_override "$OVERRIDE_FILE"
 [ -f "$OVERRIDE_FILE" ] && COMPOSE_FILES+=(-f "$OVERRIDE_FILE")
 # The shared packs the image lists, as the deploy mounted them. A restart makes
 # none: a pack that is gone (removed by hand) needs a deploy.
-PACKS_FILE="$DATA_DIR/docker-compose.packs.yml"
+PACKS_FILE="$STATE_DIR/docker-compose.packs.yml"
 if [ -f "$PACKS_FILE" ]; then
     read_packs "${COMPOSE_PROJECT_NAME}-server" || exit 1
     _missing="$(missing_packs)"
@@ -264,7 +262,7 @@ if [ -f "$PACKS_FILE" ]; then
     COMPOSE_FILES+=(-f "$PACKS_FILE")
 fi
 # The host venv the deploy built (use_host_venv). A restart builds none.
-HOST_VENV_FILE="$DATA_DIR/docker-compose.host_venv.yml"
+HOST_VENV_FILE="$STATE_DIR/docker-compose.host_venv.yml"
 if [ -f "$HOST_VENV_FILE" ]; then
     _venv="$(sed -n 's/^# host venv: //p' "$HOST_VENV_FILE")"
     if [ -z "$_venv" ] || [ ! -f "$_venv/.complete" ]; then

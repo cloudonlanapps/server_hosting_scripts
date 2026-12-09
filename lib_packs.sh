@@ -10,7 +10,28 @@
 #
 # Sourced by deploy.sh and restart.sh, after lib_compose.sh.
 
-PACKS_DIR="$HOME/.local/share/server_hosting_packs"
+PACKS_DIR="$HOME/.local/share/server_hosting/packs"
+# Where the packs were before #82. The first deploy with this tooling moves
+# them, and leaves a symlink here for tooling pinned before the move.
+OLD_PACKS_DIR="$HOME/.local/share/server_hosting_packs"
+
+# move_with_link OLD NEW — move the folder OLD to NEW and leave a symlink at
+# OLD, once. A move on one disk keeps every hard link (the host venvs are
+# hard-linked from their uv cache) and copies nothing. Does nothing when OLD
+# is not a real folder. Fails when both are real folders: they must not be
+# merged by guess.
+move_with_link() {
+    local old="$1" new="$2"
+    [ -d "$old" ] && [ ! -L "$old" ] || return 0
+    if [ -e "$new" ]; then
+        echo "ERROR: both $old and $new exist. Move what $old holds into $new by hand," >&2
+        echo "       then replace $old with a symlink to $new." >&2
+        return 1
+    fi
+    mkdir -p "$(dirname "$new")" || return 1
+    echo "==> Moving $old to $new (a symlink stays at the old place)"
+    mv "$old" "$new" && ln -s "$new" "$old"
+}
 
 # read_packs IMAGE — set PACK_LINES to the image's /app/.packs ("" for none).
 read_packs() {

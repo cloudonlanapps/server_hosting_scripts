@@ -49,6 +49,8 @@ echo "==> Deploying ${PROJECT} [${ENV}] (branch: ${GIT_BRANCH}, port: ${PORT})"
 # secrets read from pass into this process's environment.
 # shellcheck source=lib_compose.sh
 source "$SCRIPT_DIR/lib_compose.sh"
+# shellcheck source=lib_packs.sh
+source "$SCRIPT_DIR/lib_packs.sh"   # move_with_link
 # shellcheck source=lib_extra_env.sh
 source "$SCRIPT_DIR/lib_extra_env.sh"
 load_shape "$CONF_FILE" "$ENV" || exit 1
@@ -61,15 +63,25 @@ ARGS+=(--database "$DATABASE_KIND")
 ARGS+=(--env "$ENV" --host-conf "$(cd "$(dirname "$CONF_FILE")" && pwd)/$(basename "$CONF_FILE")")
 [ -n "$UV_EXTRAS" ] && ARGS+=(--extras "$UV_EXTRAS")
 # use_host_venv: this environment's venv on the host, in a folder per company
-# and project that every environment of it shares (#71).
-[ "$USE_HOST_VENV" = true ] && ARGS+=(--host-venv "$HOME/.local/share/${STACK_PREFIX:+${STACK_PREFIX}_}$PROJECT")
+# and project that every environment of it shares (#71). It moved from
+# ~/.local/share/<company_id>_<project>; a symlink stays at the old place for
+# tooling pinned before the move.
+if [ "$USE_HOST_VENV" = true ]; then
+    _venv_root="$HOME/.local/share/server_hosting/${STACK_PREFIX}_${PROJECT}_venvs"
+    _old_root="$HOME/.local/share/${STACK_PREFIX}_${PROJECT}"
+    # Only a folder a deploy made and marked as its venv root.
+    if [ -f "$_old_root/.server_hosting_host_venv" ]; then
+        move_with_link "$_old_root" "$_venv_root" || exit 1
+    fi
+    ARGS+=(--host-venv "$_venv_root")
+fi
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
 # The server's port (#80): with a domain nginx serves it, so it is bound to
 # 127.0.0.1. Without one, the port itself is the address, on every interface.
 ARGS+=(--bind "${BIND:?$CONF_FILE has no ${ENV}_BIND: re-run the setup}")
 ARGS+=(--git-branch "$GIT_BRANCH" --port "$PORT")
 [ -n "$ALLOWED_WEBSITES" ] && ARGS+=(--allowed-websites "$ALLOWED_WEBSITES")
-[ -n "$STACK_NAME" ] && ARGS+=(--stack-name "$STACK_NAME")
+ARGS+=(--stack-name "$STACK_NAME")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--db-container-name "${STACK_PREFIX}_${PROJECT}_postgres_${ENV}")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--server-container-name "${STACK_PREFIX}_${PROJECT}_server_${ENV}")
 [ -n "${STACK_PREFIX:-}" ] && ARGS+=(--container-names "${STACK_PREFIX}_${PROJECT}_%s_${ENV}")
