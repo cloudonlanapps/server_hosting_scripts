@@ -257,6 +257,11 @@ _hv="${ENV}_USE_HOST_VENV"
 # containers are reached by name.
 [ -n "${SERVER_NETWORK:-}" ] && ARGS+=(--shared-network "server_hosting")
 [ "$ENV" = "dev" ] && ARGS+=(--dev)
+# The server's port (#80): with a domain ([env.<env>] domain) nginx
+# serves it, so it is bound to 127.0.0.1. Without one, the port itself is the
+# address, on every interface. The same in every environment.
+_dom="${ENV}_API_DOMAIN"
+if [ -n "${!_dom:-}" ]; then ARGS+=(--bind local); else ARGS+=(--bind all); fi
 [ -n "$GIT_BRANCH" ] && ARGS+=(--git-branch "$GIT_BRANCH")
 [ -n "$PORT" ] && ARGS+=(--port "$PORT")
 [ -n "$ALLOWED_WEBSITES" ] && ARGS+=(--allowed-websites "$ALLOWED_WEBSITES")

@@ -141,7 +141,6 @@ services:
       default: null
     ports:
       - mode: ingress
-        host_ip: 127.0.0.1
         target: 8000
         published: "9052"
         protocol: tcp

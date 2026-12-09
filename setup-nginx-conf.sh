@@ -60,8 +60,8 @@ fi
 # on the website's domain.
 if [ -z "$DOMAIN" ]; then
     echo "ERROR: $CONF_FILE defines no $DOMAIN_VAR — '$ENV' has no public API domain."
-    echo "       It is taken from the environment's server_base_url, and only an"
-    echo "       https:// URL gives one. Re-run the installer if the conf predates it."
+    echo "       Set domain = <host> in [env.$ENV] of the product config, and"
+    echo "       re-run the installer."
     exit 1
 fi
 

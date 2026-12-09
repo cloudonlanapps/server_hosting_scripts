@@ -57,8 +57,16 @@ naming the key.
 
 The one thing it does fix is the set of environment **names**: `prod`, `beta`,
 `dev`. Those carry tooling semantics — `dev` is the only one that may track a
-commit rather than a branch, and the only one exposed beyond localhost — so a
-product picks values for them, never the set.
+commit rather than a branch — so a product picks values for them, never the
+set.
+
+**Where the server's port listens** depends on the domain, not on the
+environment (#80). With `domain = <host>` in `[env.<env>]`, nginx serves that
+domain, so the port is bound to 127.0.0.1 and the server is called only
+through nginx. Without one, the port itself is the address: it is
+published on every interface, and firewalls are the host's business. Ports
+Docker publishes are not filtered by ufw, so a domain is what keeps a port off
+the network.
 
 Two things are asked, because only two are decided per machine: which
 environments this host serves, and the port for each. Everything else is a
@@ -102,6 +110,11 @@ service only other services call says so with `websites = none`.
 `websites = *` lets any origin call it (CORS `*`), for testing beta or prod on
 a machine without a domain. It must stand alone, and the deploy prints a
 warning for it. Do not use it in a real deployment.
+
+`domain = api.example.com` in `[env.<env>]` is the API's own public name: the
+nginx script serves it, and the deploy binds the port to 127.0.0.1 for it. It
+is a bare host name. The deploy does not compare it with the app's own
+settings in `[server_env]`.
 
 **3. Add whatever the server needs in its environment**, as
 `<env>_EXTRA_ENV` entries. A value starting with `@` is read from `pass`;
@@ -273,7 +286,7 @@ message broker), or the server's own image (a worker).
 - `port = 1883` — the port it listens on inside its container, published on a
   host port of each environment's own: `port.<name>` in every `[env.<env>]`,
   asked at setup beside the server's port. It listens on every interface,
-  in prod as in dev: nginx fronts the server's HTTP, and nothing fronts this.
+  in prod as in dev: nginx may front the server's HTTP, and nothing fronts this.
   Such a service runs once (one replica). In `[server_env]` values,
   `<port.<name>>` is that environment's host port, so the server can tell
   its callers where the service is.
@@ -559,7 +572,7 @@ managed here. It refuses to enable ufw if the SSH session's own port is not
 allowed.
 
 `setup-nginx-conf.sh` takes the same `(conf, env)` pair as `deploy-conf.sh` and
-the rest: it reads the environment's port and its API domain (the host of its
-`server_base_url`) from the conf, confirms them, and calls `setup-nginx.sh`.
+the rest: it reads the environment's port and its API domain (`domain` in
+`[env.<env>]`) from the conf, confirms them, and calls `setup-nginx.sh`.
 Call that one directly only if you are configuring a domain the conf does not
 name.
