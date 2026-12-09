@@ -184,6 +184,21 @@ die() { echo "ERROR: $DEFAULTS_FILE: $1" >&2; shift; local l; for l in "$@"; do 
 
 parse_product_conf "$DEFAULTS_FILE"
 
+# A value left as the template's placeholder, <...>, is refused by its key.
+# <data> is the one placeholder a value may hold; the old <server_url> and
+# <port.<name>> are gone, and would be passed as text.
+for _s in "${PC_SECTIONS[@]}"; do
+    for _k in ${PC_KEYS[$_s]:-}; do
+        _v="${PC[$_s.$_k]}"
+        [[ "$_v" =~ ^\<[^\<\>]*\>$ ]] && [ "$_v" != "<data>" ] \
+            && die "[$_s] $_k is still the placeholder $_v: give it a value, or remove the key if it is optional"
+        case "$_v" in *'<server_url>'*|*'<port.'*)
+            die "[$_s] $_k: <server_url> and <port.<name>> are no longer placeholders. <data> is the only one." \
+                "A worker is given SERVER_URL itself; a dependency's address is dep.<name>.url." ;;
+        esac
+    done
+done
+
 # [server] was merged into [product] (docs/user_manual.conf 0.1.0). Each of its
 # keys is named with where it went, so moving a config is a matter of reading.
 if [ -n "${PC_KEYS[server]+x}" ] || case " ${PC_SECTIONS[*]} " in *" server "*) true ;; *) false ;; esac; then
@@ -499,6 +514,11 @@ done
 PRODUCT_PROJECT="$(pc product project)"
 PRODUCT_GIT_URL="$(pc product git_url)"
 PRODUCT_STACK_PREFIX="$(pc product company_id '')"
+# They name containers, folders and compose projects.
+[[ "$PRODUCT_PROJECT" =~ ^[a-z][a-z0-9_]*$ ]] \
+    || die "[product] project must be lowercase letters, digits and _, starting with a letter: '$PRODUCT_PROJECT'"
+[ -z "${PC[product.company_id]+x}" ] || [[ "$PRODUCT_STACK_PREFIX" =~ ^[a-z][a-z0-9_]*$ ]] \
+    || die "[product] company_id must be lowercase letters, digits and _, starting with a letter: '$PRODUCT_STACK_PREFIX'"
 # The token that clones git_url, for every environment: they all clone the
 # same repo.
 GIT_TOKEN="$(pc product git_token '')"
@@ -545,7 +565,10 @@ for e in "${KNOWN_ENVS[@]}"; do
     fi
     [ -n "${PC[env.$e.port]+x}" ]   || { echo "ERROR: $DEFAULTS_FILE has no [env.$e] port" >&2; exit 1; }
     valid_port "${PC[env.$e.port]}" || die "[env.$e] port must be a port number, got '${PC[env.$e.port]}'"
-    # websites = *: any origin    # websites = *: any origin may call the API (#77), for testing on a LAN
+    # dev always allows any website (CORS *).
+    [ "$e" = dev ] && [ -n "${PC[env.dev.websites]+x}" ] \
+        && die "[env.dev] websites: dev always allows any website. Remove the key."
+    # websites = *: any origin may call the API (#77), for testing on a LAN
     # without a domain. Only alone: "*" in a list would read as a domain.
     case ",$(pc "env.$e" websites '' | tr -d ' ')," in
         ,\*,) ;;
@@ -666,8 +689,8 @@ vminor() { printf '%s' "$1" | cut -d. -f1-2; }
 # Before any question, so a wrong config is caught before its questions are
 # answered. The name is the server repo's PRODUCT_NAME on main, the default
 # branch of every server repo; no environment is chosen yet, so the first token
-# any environment names is used. The club a club server is for comes from
-# [server_env] club_name. Under --yes nothing is asked and nothing is fetched.
+# any environment names is used. Under --yes nothing is asked and nothing is
+# fetched.
 if [ "$ASSUME_YES" != 1 ] && tty_ok; then
     _tok=""
     _tok="$GIT_TOKEN"
@@ -682,10 +705,8 @@ if [ "$ASSUME_YES" != 1 ] && tty_ok; then
            exit 1 ;;
         *) echo "ERROR: could not read PRODUCT_NAME from $PRODUCT_GIT_URL at main" >&2; exit 1 ;;
     esac
-    _club="$(pc server_env club_name '')"
     echo > /dev/tty
-    printf 'Deploy `%s`%s from %s? [Y/n]: ' "$PRODUCT_DISPLAY_NAME" \
-        "$([ -n "$_club" ] && printf ' of %s' "$_club")" "$DEFAULTS_FILE" > /dev/tty
+    printf 'Deploy `%s` from %s? [Y/n]: ' "$PRODUCT_DISPLAY_NAME" "$DEFAULTS_FILE" > /dev/tty
     read -r _go < /dev/tty || true
     case "${_go:-Y}" in [nN]*) echo "Aborted."; exit 1 ;; esac
 fi
