@@ -27,6 +27,37 @@ _env_apply() {
     done
 }
 
+# lan_address — this machine's LAN address, the source address of its route
+# to the internet. SHS_LAN_ADDRESS replaces it, on a host with more than one
+# network and in the render check.
+lan_address() {
+    if [ -n "${SHS_LAN_ADDRESS:-}" ]; then printf '%s' "$SHS_LAN_ADDRESS"; return 0; fi
+    local a
+    a="$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }')"
+    [ -n "$a" ] || { echo "ERROR: cannot find this machine's LAN address for <host> (set SHS_LAN_ADDRESS)" >&2; return 1; }
+    printf '%s' "$a"
+}
+
+# _env_resolve <map name> — <host> and <dep.<name>.port> (#88) in its values.
+_env_resolve() {
+    local -n _r="$1"
+    local k v n p
+    for k in "${!_r[@]}"; do
+        v="${_r[$k]}"
+        case "$v" in *'<host>'*|*'<dep.'*) ;; *) continue ;; esac
+        if [[ "$v" == *'<host>'* ]]; then
+            [ -n "${_LAN_ADDRESS:-}" ] || _LAN_ADDRESS="$(lan_address)" || return 1
+            v="${v//<host>/$_LAN_ADDRESS}"
+        fi
+        while [[ "$v" =~ \<dep\.([a-z][a-z0-9_-]*)\.port\> ]]; do
+            n="${BASH_REMATCH[1]}"; p="DEP_${n//-/_}_PORT"
+            [ -n "${!p:-}" ] || { echo "ERROR: $k uses <dep.$n.port>, but this environment has no dep.$n.port" >&2; return 1; }
+            v="${v//"<dep.$n.port>"/${!p}}"
+        done
+        _r[$k]="$v"
+    done
+}
+
 # build_env_spec <env> — after load_host_conf. Sets and exports
 # DEPLOY_ENV_SPEC and the SHS_SEC_<n> secrets. Fails, naming them, when pass
 # entries are missing.
@@ -51,6 +82,12 @@ build_env_spec() {
         fi
         unset -n _w
         targets+=("$n")
+    done
+
+    # The placeholders the deploy fills in.
+    _LAN_ADDRESS=""
+    for t in "${targets[@]}"; do
+        if [ "$t" = server ]; then _env_resolve server || return 1; else _env_resolve "w_${t//-/_}" || return 1; fi
     done
 
     # The pass entries, checked all at once, then read once each.

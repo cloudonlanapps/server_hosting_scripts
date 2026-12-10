@@ -6,6 +6,8 @@ services:
       - -c
       - /mosquitto/config/mosquitto.conf
     container_name: cloudonlanapps_jobs_broker_prod
+    expose:
+      - "1883"
     healthcheck:
       test:
         - CMD-SHELL
@@ -38,6 +40,7 @@ services:
         condition: service_healthy
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:9061
       CACHE_DIR: /data/cache
       CORS_ALLOWED_ORIGINS: https://jobs.example.org
       DATA_DIR: /data
@@ -94,6 +97,7 @@ services:
         condition: service_healthy
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:9061
       CORS_ALLOWED_ORIGINS: https://jobs.example.org
       DATA_DIR: /data
       ENVIRONMENT: production
@@ -141,12 +145,14 @@ services:
         condition: service_healthy
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:9061
       COMPUTE_URL: http://server:8000
       CORS_ALLOWED_ORIGINS: https://jobs.example.org
       DATA_DIR: /data
       ENVIRONMENT: production
       LOG_LEVEL: info
       PROJECT_NAME: jobs
+      PUBLIC_HOST: 192.0.2.1
       SERVER_URL: http://server:8000
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -189,12 +195,14 @@ services:
         condition: service_healthy
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:9061
       COMPUTE_URL: http://server:8000
       CORS_ALLOWED_ORIGINS: https://jobs.example.org
       DATA_DIR: /data
       ENVIRONMENT: production
       LOG_LEVEL: info
       PROJECT_NAME: jobs
+      PUBLIC_HOST: 192.0.2.1
       SERVER_URL: http://server:8000
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads

@@ -6,6 +6,8 @@ services:
       - -c
       - /mosquitto/config/mosquitto.conf
     container_name: cloudonlanapps_jobs_broker_dev
+    expose:
+      - "1883"
     image: eclipse-mosquitto:2
     networks:
       default: null
@@ -30,6 +32,7 @@ services:
         condition: service_healthy
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:8061
       CACHE_DIR: /data/cache
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
@@ -85,6 +88,7 @@ services:
         condition: service_started
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:8061
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
       ENVIRONMENT: development
@@ -132,12 +136,14 @@ services:
         condition: service_healthy
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:8061
       COMPUTE_URL: http://server:8000
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
       ENVIRONMENT: development
       LOG_LEVEL: info
       PROJECT_NAME: jobs
+      PUBLIC_HOST: 192.0.2.1
       SERVER_URL: http://server:8000
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -180,12 +186,14 @@ services:
         condition: service_healthy
         required: true
     environment:
+      BROKER_PUBLIC_URL: mqtt://192.0.2.1:8061
       COMPUTE_URL: http://server:8000
       CORS_ALLOWED_ORIGINS: '*'
       DATA_DIR: /data
       ENVIRONMENT: development
       LOG_LEVEL: info
       PROJECT_NAME: jobs
+      PUBLIC_HOST: 192.0.2.1
       SERVER_URL: http://server:8000
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
