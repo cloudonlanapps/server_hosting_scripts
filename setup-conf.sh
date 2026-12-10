@@ -130,7 +130,7 @@ DEFAULT_ENVS="dev"
 #   [product]           identity
 #   [tooling]           which server_hosting_scripts build, and the version ref
 #   [env.<name>]        branch / port / websites for one environment, and
-#                       port.<service> for a service that publishes one
+#                       dep.<name>.port for a dependency the deploy publishes
 #   [server_env]        env passthrough for every environment
 #   [server_env.<name>] env passthrough for one environment only
 #   [server]            how the server runs: database_url = where its
@@ -185,16 +185,19 @@ die() { echo "ERROR: $DEFAULTS_FILE: $1" >&2; shift; local l; for l in "$@"; do 
 parse_product_conf "$DEFAULTS_FILE"
 
 # A value left as the template's placeholder, <...>, is refused by its key.
-# <data> is the one placeholder a value may hold; the old <server_url> and
-# <port.<name>> are gone, and would be passed as text.
+# A value may hold <data>, and in [server_env] and [worker_env] <host> and
+# <dep.<name>.port> (#88); the old <server_url> and <port.<name>> are gone,
+# and would be passed as text.
 for _s in "${PC_SECTIONS[@]}"; do
     for _k in ${PC_KEYS[$_s]:-}; do
         _v="${PC[$_s.$_k]}"
-        [[ "$_v" =~ ^\<[^\<\>]*\>$ ]] && [ "$_v" != "<data>" ] \
+        [[ "$_v" =~ ^\<[^\<\>]*\>$ ]] && [ "$_v" != "<data>" ] && [ "$_v" != "<host>" ] \
+            && ! [[ "$_v" =~ ^\<dep\.[a-z][a-z0-9_-]*\.port\>$ ]] \
             && die "[$_s] $_k is still the placeholder $_v: give it a value, or remove the key if it is optional"
         case "$_v" in *'<server_url>'*|*'<port.'*)
-            die "[$_s] $_k: <server_url> and <port.<name>> are no longer placeholders. <data> is the only one." \
-                "A worker is given SERVER_URL itself; a dependency's address is dep.<name>.url." ;;
+            die "[$_s] $_k: <server_url> and <port.<name>> are no longer placeholders." \
+                "A worker is given SERVER_URL itself; a dependency's address is dep.<name>.url," \
+                "and its published port <dep.<name>.port>." ;;
         esac
     done
 done
@@ -471,22 +474,32 @@ for _s in "${PC_SECTIONS[@]}"; do
 done
 
 # dep.<name>: a service the app depends on. [product] dep.<name>.env names the
-# variable that holds its address for the app; each environment sets
+# variable that holds its address for the app. Each environment sets
 # dep.<name>.url (its address: nothing is started) or dep.<name>.compose (a
 # compose file beside the config with one service, <name>, which the deploy
-# runs), or neither (nothing at all).
+# runs), or neither (nothing at all). dep.<name>.compose in [product] is every
+# environment's, unless the environment sets its own or a url. With a compose
+# file, dep.<name>.port in [env.<env>] is the host port the deploy publishes
+# it on (#88).
 DEP_NAMES=()
 for _k in ${PC_KEYS[product]:-}; do
     case "$_k" in dep.*) ;; *) continue ;; esac
     _n="${_k#dep.}"; _f="${_n##*.}"; _n="${_n%.*}"
-    [ "$_f" = env ] && [ "$_n" != "${_k#dep.}" ] || die "[product] $_k: a dependency is dep.<name>.env in [product]"
+    { [ "$_f" = env ] || [ "$_f" = compose ]; } && [ "$_n" != "${_k#dep.}" ] \
+        || die "[product] $_k: a dependency is dep.<name>.env in [product], with an optional dep.<name>.compose"
+    [ "$_f" = env ] || continue
     name_ok "$_n" || die "[product] $_k: a dependency's name is lowercase letters, digits, - and _, starting with a letter"
     case "$_n" in server|db) die "[product] $_k: $_n is taken by the deploy's own services" ;; esac
     [ -z "${WORKER_OF_ID[$(var_of "$_n")]:-}" ] || die "[product] $_k: $_n is also a worker id"
     [[ "${PC[product.$_k]}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "[product] $_k must name an environment variable, got '${PC[product.$_k]}'"
     DEP_NAMES+=("$_n")
 done
-declare -A DEP_URL DEP_COMPOSE
+for _k in ${PC_KEYS[product]:-}; do
+    case "$_k" in dep.*.compose) ;; *) continue ;; esac
+    _n="${_k#dep.}"; _n="${_n%.compose}"
+    case " ${DEP_NAMES[*]} " in *" $_n "*) ;; *) die "[product] $_k, but [product] has no dep.$_n.env" ;; esac
+done
+declare -A DEP_URL DEP_COMPOSE DEP_PORT
 for e in "${KNOWN_ENVS[@]}"; do
     for _k in ${PC_KEYS[env.$e]:-}; do
         case "$_k" in dep.*) ;; *) continue ;; esac
@@ -499,12 +512,48 @@ for e in "${KNOWN_ENVS[@]}"; do
                 host_path "[env.$e] $_k" "$_v"
                 [ -f "$HOST_PATH" ] || die "[env.$e] $_k: no such file: $HOST_PATH"
                 DEP_COMPOSE[$e.$_n]="$HOST_PATH" ;;
-            *) die "[env.$e] $_k: a dependency takes dep.$_n.url or dep.$_n.compose" ;;
+            port) valid_port "$_v" || die "[env.$e] $_k must be a port number, got '$_v'"
+                DEP_PORT[$e.$_n]="$_v" ;;
+            *) die "[env.$e] $_k: a dependency takes dep.$_n.url, dep.$_n.compose or dep.$_n.port" ;;
         esac
     done
     for _n in ${DEP_NAMES[@]+"${DEP_NAMES[@]}"}; do
         [ -n "${DEP_URL[$e.$_n]:-}" ] && [ -n "${DEP_COMPOSE[$e.$_n]:-}" ] \
             && die "[env.$e] sets both dep.$_n.url and dep.$_n.compose; at most one"
+        if [ -z "${DEP_URL[$e.$_n]:-}" ] && [ -z "${DEP_COMPOSE[$e.$_n]:-}" ] && [ -n "${PC[product.dep.$_n.compose]+x}" ]; then
+            host_path "[product] dep.$_n.compose" "${PC[product.dep.$_n.compose]}"
+            [ -f "$HOST_PATH" ] || die "[product] dep.$_n.compose: no such file: $HOST_PATH"
+            DEP_COMPOSE[$e.$_n]="$HOST_PATH"
+        fi
+        [ -n "${DEP_PORT[$e.$_n]:-}" ] && [ -z "${DEP_COMPOSE[$e.$_n]:-}" ] \
+            && die "[env.$e] dep.$_n.port: only a dependency the deploy runs (dep.$_n.compose) is published on a port"
+    done
+done
+
+# <host> and <dep.<name>.port> (#88): in [server_env] and [worker_env] only,
+# and resolved by the deploy: <host> is this machine's LAN address,
+# <dep.<name>.port> the environment's dep.<name>.port, which every
+# environment the value reaches must set.
+for _s in "${PC_SECTIONS[@]}"; do
+    for _k in ${PC_KEYS[$_s]:-}; do
+        _v="${PC[$_s.$_k]}"
+        case "$_v" in *'<host>'*|*'<dep.'*) ;; *) continue ;; esac
+        case "$_s" in server_env|server_env.*|worker_env.*) ;; *)
+            die "[$_s] $_k: <host> and <dep.<name>.port> may be used in [server_env] and [worker_env] only" ;;
+        esac
+        # [server_env.<env>] and [worker_env.<name>.<env>] reach one environment.
+        case "$_s" in server_env.*|worker_env.*.*) _envs=("${_s##*.}") ;; *) _envs=("${KNOWN_ENVS[@]}") ;; esac
+        _rest="$_v"
+        while [[ "$_rest" =~ \<dep\.([^\<\>]*)\> ]]; do
+            _p="${BASH_REMATCH[1]}"; _rest="${_rest/"<dep.$_p>"/}"
+            [[ "$_p" =~ ^([a-z][a-z0-9_-]*)\.port$ ]] \
+                || die "[$_s] $_k: <dep.$_p> is not a placeholder; the one for a dependency is <dep.<name>.port>"
+            _n="${BASH_REMATCH[1]}"
+            case " ${DEP_NAMES[*]} " in *" $_n "*) ;; *) die "[$_s] $_k: <dep.$_n.port>, but [product] has no dep.$_n.env" ;; esac
+            for e in "${_envs[@]}"; do
+                [ -n "${DEP_PORT[$e.$_n]:-}" ] || die "[$_s] $_k uses <dep.$_n.port>, but [env.$e] has no dep.$_n.port"
+            done
+        done
     done
 done
 
@@ -604,6 +653,34 @@ for e in "${KNOWN_ENVS[@]}"; do
 done
 case "${GIT_TOKEN:-@x}" in @?*) ;; *) die "[product] git_token must be a pass entry (@<entry>)" ;; esac
 
+
+# A port used twice (#88): every environment's port and dep.<name>.port in
+# this config, and those of the other .conf files in its folder, which are
+# deployed to the same hosts.
+declare -A PORT_USER=()
+port_claim() {  # port_claim <port> <where>
+    [ -n "${PORT_USER[$1]:-}" ] && die "port $1 is used twice: $2, and ${PORT_USER[$1]}"
+    PORT_USER[$1]="$2"
+}
+for e in "${KNOWN_ENVS[@]}"; do
+    port_claim "${PC[env.$e.port]}" "[env.$e] port"
+    for _n in ${DEP_NAMES[@]+"${DEP_NAMES[@]}"}; do
+        [ -n "${DEP_PORT[$e.$_n]:-}" ] && port_claim "${DEP_PORT[$e.$_n]}" "[env.$e] dep.$_n.port"
+    done
+done
+for _o in "$(dirname "$DEFAULTS_FILE")"/*.conf; do
+    [ -f "$_o" ] && [ "$(basename "$_o")" != "$(basename "$DEFAULTS_FILE")" ] || continue
+    grep -q '^\[tooling\]' "$_o" || continue      # not a product config
+    while read -r _p _where; do
+        [ -n "${PORT_USER[$_p]:-}" ] && die "port $_p is used twice: ${PORT_USER[$_p]}, and $(basename "$_o") $_where"
+    done < <(awk '
+        /^[ \t]*\[/ { sec = $0; gsub(/[ \t\[\]]/, "", sec); next }
+        sec ~ /^env\./ && /^[ \t]*(port|dep\.[a-z0-9_-]+\.port)[ \t]*=/ {
+            k = $0; sub(/=.*/, "", k); gsub(/[ \t]/, "", k)
+            v = $0; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t#].*/, "", v)
+            print v, "[" sec "] " k
+        }' "$_o")
+done
 
 # [server_env] and [worker_env]: the app's settings, passed as they are. A
 # key is the variable's name in lowercase. A key the deploy sets itself is
@@ -881,6 +958,7 @@ render_conf() {
         for _n in ${DEP_NAMES[@]+"${DEP_NAMES[@]}"}; do
             [ -n "${DEP_URL[$e.$_n]:-}" ] && echo "${e}_DEP_$(var_of "$_n")_URL=\"${DEP_URL[$e.$_n]}\""
             [ -n "${DEP_COMPOSE[$e.$_n]:-}" ] && echo "${e}_DEP_$(var_of "$_n")_COMPOSE=\"${DEP_COMPOSE[$e.$_n]}\""
+            [ -n "${DEP_PORT[$e.$_n]:-}" ] && echo "${e}_DEP_$(var_of "$_n")_PORT=\"${DEP_PORT[$e.$_n]}\""
         done
         echo
     done

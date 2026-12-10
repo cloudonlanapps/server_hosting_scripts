@@ -19,7 +19,7 @@ product config, and this tooling turns it into a stack on each host.
 ## The product config
 
 The product config standard is [`docs/user_manual.conf`](docs/user_manual.conf)
-(version 0.1.0). It is a commented template: every section and key, what it
+(version 0.2.0). It is a commented template: every section and key, what it
 does, its default, and the rules the setup checks. Where this README and the
 manual differ, the manual is right.
 

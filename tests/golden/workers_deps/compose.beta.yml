@@ -117,6 +117,7 @@ services:
       LOG_LEVEL: info
       MQTT_URL: mqtt://192.0.2.10:1883
       PROJECT_NAME: jobs
+      PUBLIC_HOST: 192.0.2.1
       SERVER_URL: http://server:8000
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads
@@ -166,6 +167,7 @@ services:
       LOG_LEVEL: info
       MQTT_URL: mqtt://192.0.2.10:1883
       PROJECT_NAME: jobs
+      PUBLIC_HOST: 192.0.2.1
       SERVER_URL: http://server:8000
       STATIC_DIR: /data/static
       UPLOAD_DIR: /data/uploads

@@ -105,7 +105,7 @@ for conf in "${CONFS[@]}"; do
     # shellcheck disable=SC1090
     envs="$(bash -c 'source "$1"; echo "${ENVS[*]}"' _ "$hostconf")"
     for e in $envs; do
-        if ! HOME="$run/home" PATH="$WORK/bin:$PATH" \
+        if ! HOME="$run/home" PATH="$WORK/bin:$PATH" SHS_LAN_ADDRESS=192.0.2.1 \
                 "$SCRIPTS/deploy-conf.sh" "$hostconf" "$e" --render-only \
                 </dev/null > "$run/deploy.$e.log" 2>&1; then
             echo "  FAIL deploy-conf.sh $e:"; sed 's/^/       /' "$run/deploy.$e.log"; FAILED=1; continue
@@ -124,9 +124,13 @@ if [ -z "$GOLDEN" ] && [ "$UPDATE" = 0 ]; then
         [ -e "$bad" ] || continue
         expect="$(sed -n '1s/^# expect: //p' "$bad")"
         [ -n "$expect" ] || { echo "  FAIL $(basename "$bad"): no '# expect:' line"; FAILED=1; continue; }
-        run="$WORK/bad.$(basename "$bad" .conf)"; mkdir -p "$run/home" "$run/dir"
+        run="$WORK/bad.$(basename "$bad" .conf)"; mkdir -p "$run/home" "$run/dir" "$run/conf"
+        # Alone in its folder, with the files the bad configs name: the others
+        # share ports, which the setup would refuse first (#88).
+        cp "$bad" "$run/conf/"
+        for f in "$HERE"/bad/*; do case "$f" in *.conf) ;; *) ln -s "$f" "$run/conf/" ;; esac; done
         if HOME="$run/home" PATH="$WORK/bin:$PATH" SETUP_CONF_TEST_HOOK="$WORK/hook.sh" \
-                setsid -w "$SCRIPTS/setup-conf.sh" --defaults "$bad" --dir "$run/dir" \
+                setsid -w "$SCRIPTS/setup-conf.sh" --defaults "$run/conf/$(basename "$bad")" --dir "$run/dir" \
                 </dev/null > "$run/log" 2>&1; then
             echo "  FAIL $(basename "$bad"): accepted, but must be refused"; FAILED=1
         elif grep -qF -- "$expect" "$run/log"; then

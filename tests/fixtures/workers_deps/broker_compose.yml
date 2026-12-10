@@ -1,5 +1,6 @@
 # The broker the jobs server reports through, run by the deploy in each
-# environment that names this file. Its port is published here, by itself.
+# environment that names this file. dep.broker.port publishes it; it
+# listens on 1883.
 services:
   broker:
     image: eclipse-mosquitto:2
@@ -7,8 +8,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./broker:/mosquitto/config:ro
-    ports:
-      - "9061:1883"
+    expose: ["1883"]
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_sub -t health -E"]
       interval: 10s
