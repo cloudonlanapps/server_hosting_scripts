@@ -864,7 +864,17 @@ resolve_answers() {
         pv="${e}_PORT"
         OLD_PORT[$e]="${!pv:-}"
         [ -n "${!pv:-}" ] || printf -v "$pv" '%s' "$(pc "env.$e" port)"
-        [ "$ask_them" = 1 ] && ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"   # ask() takes the default without a terminal
+        if [ "$ask_them" = 1 ]; then
+            ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"   # ask() takes the default without a terminal
+            # The answer is written into the conf as it is, and a value that
+            # is not a port (a stray "\" from a paste wrote dev_PORT="\",
+            # which broke the conf, #93) is asked again.
+            while ! valid_port "${!pv}"; do
+                tty_ok && echo "  '${!pv}' is not a port number (1-65535)." > /dev/tty
+                printf -v "$pv" '%s' "$(pc "env.$e" port)"
+                ask "$pv" "Port for ${ENV_LABEL[$e]:-$e}"
+            done
+        fi
     done
     return 0
 }
